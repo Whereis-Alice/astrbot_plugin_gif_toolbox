@@ -1,0 +1,159 @@
+{
+  "metadata": {
+    "display_name": "爱丽丝的GIF工具箱",
+    "short_desc": "52 条指令 + Dashboard 工具箱 WebUI 的图片 / 动图工作台。",
+    "desc": "52 条指令 + Dashboard 工具箱 WebUI 的一站式图片 / 动图工作台：变速倒放回旋、抽帧补帧、裁剪截取瘦身、格式互转、29 种滤镜、字符画、配字水印、拼图切图、精灵图与视频互转，全部支持 GIF / APNG / WebP / PNG / JPEG / MP4。"
+  },
+  "config": {
+    "max_input_mb": {
+      "description": "单张输入素材的体积上限（MB）",
+      "hint": "超过这个体积的图片 / 动图会被直接拒绝，避免拖垮 Bot。"
+    },
+    "max_output_mb": {
+      "description": "输出结果的体积上限（MB）",
+      "hint": "生成结果超过此值时会自动降采样、减帧或降色重试。"
+    },
+    "timeout_seconds": {
+      "description": "单次处理超时（秒）",
+      "hint": "超时后会回复提示并放弃本次任务，防止长时间占用。"
+    },
+    "max_side": {
+      "description": "画面最长边上限（像素）",
+      "hint": "输入会先等比缩放到这个尺寸内再处理。"
+    },
+    "max_frames": {
+      "description": "动图帧数上限",
+      "hint": "超长动图会被截断，数值越大越吃内存。"
+    },
+    "gif_max_colors": {
+      "description": "GIF 调色板颜色数",
+      "hint": "8~256，越小体积越省、色带越明显。"
+    },
+    "max_forward_parts": {
+      "description": "合并转发最多携带的图片数",
+      "hint": "用于「动图分解」「切图」等一次产出多张图的指令。"
+    },
+    "max_multi_images": {
+      "description": "多图指令最多接收的图片数",
+      "hint": "用于「多图合成」「拼图」。"
+    },
+    "default_speed_factor": {
+      "description": "「加速 / 减速」默认倍率",
+      "hint": "不带参数时使用的倍率。"
+    },
+    "default_grid_rows": {
+      "description": "「切图」默认行数",
+      "hint": "配合默认列数决定九宫格之外的切分密度。"
+    },
+    "default_grid_columns": {
+      "description": "「切图」默认列数",
+      "hint": "行 × 列 不能超过合并转发上限。"
+    },
+    "default_frame_duration_ms": {
+      "description": "合成动图的默认单帧时长（毫秒）",
+      "hint": "100ms ≈ 10FPS。"
+    },
+    "default_gif_frames": {
+      "description": "「转动图」单图生成的默认帧数",
+      "hint": "单图转动图时复制多少帧，帧数越多体积越大。"
+    },
+    "video_max_duration_seconds": {
+      "description": "「视频转动图」最长截取时长（秒）",
+      "hint": "越长越容易超出体积上限。"
+    },
+    "video_default_fps": {
+      "description": "「视频转动图」默认帧率",
+      "hint": "8~15 通常已经足够顺滑。"
+    },
+    "video_default_scale": {
+      "description": "「视频转动图」默认缩放比例",
+      "hint": "0.1~1.0，相对原视频尺寸。"
+    },
+    "animation_output_format": {
+      "description": "动图默认输出容器",
+      "hint": "静态图输入合成动图时使用；已有动图会沿用原容器。",
+      "labels": [
+        "GIF（兼容性最好）",
+        "APNG（真彩 + 透明）",
+        "WebP（体积最小）"
+      ]
+    },
+    "speed_allow_frame_drop": {
+      "description": "极端加速时允许丢帧",
+      "hint": "关闭后高倍加速可能因单帧时长下限而失真。"
+    },
+    "enable_at_avatar": {
+      "description": "允许 @某人 时取其头像作为素材",
+      "hint": "没有附带图片且 @ 了某人时，自动拉取该用户头像。"
+    },
+    "age_default_times": {
+      "description": "「做旧」默认包浆次数",
+      "hint": "次数越多越糊、越有年代感。"
+    },
+    "char_art_default_width": {
+      "description": "「字符画」默认列数",
+      "hint": "20~200，越大越精细也越慢。"
+    },
+    "char_art_font_path": {
+      "description": "字符画 / 卡片使用的等宽字体路径",
+      "hint": "留空则自动挑选系统里的等宽 CJK 字体。"
+    },
+    "card_theme": {
+      "description": "速查卡默认主题",
+      "hint": "聊天里发「工具箱」时使用的配色。",
+      "labels": [
+        "午夜霓虹 Midnight",
+        "极光 Aurora",
+        "樱绯 Sakura",
+        "蓝图 Blueprint",
+        "素笺 Paper",
+        "落日 Sunset"
+      ]
+    },
+    "card_renderer": {
+      "description": "速查卡渲染方式",
+      "hint": "auto = 预渲染图 → 浏览器 → 本地绘制 → 纯文本 依次兜底；text 表示只发文字。",
+      "labels": [
+        "auto 自动兜底（推荐）",
+        "asset 只用随包预渲染图",
+        "html 用无头浏览器渲染",
+        "raster 用 Pillow 本地绘制",
+        "text 只发纯文本"
+      ]
+    },
+    "allow_private_network": {
+      "description": "允许下载内网 / 本机地址的素材",
+      "hint": "默认关闭以防 SSRF，只有在受信内网自建图床时才建议开启。"
+    },
+    "webui_enabled": {
+      "description": "启用 Dashboard 工具箱 WebUI",
+      "hint": "关闭后不再注册任何 Web 路由，聊天指令不受影响。"
+    },
+    "webui_theme": {
+      "description": "WebUI 默认主题",
+      "hint": "首次打开工具箱页面时使用；之后以页面里选择的主题为准。",
+      "labels": [
+        "午夜霓虹 Midnight",
+        "极光 Aurora",
+        "樱绯 Sakura",
+        "蓝图 Blueprint",
+        "素笺 Paper",
+        "落日 Sunset"
+      ]
+    },
+    "webui_session_mb": {
+      "description": "WebUI 素材库内存上限（MB）",
+      "hint": "素材只存在内存里，超出上限时自动淘汰最旧的素材。"
+    },
+    "webui_session_ttl_seconds": {
+      "description": "WebUI 素材保留时长（秒）",
+      "hint": "超时未使用的素材会被自动清理。"
+    }
+  },
+  "pages": {
+    "toolbox": {
+      "title": "GIF 工具箱",
+      "description": "上传素材、串联处理步骤、逐帧编辑、拆分合成，并导出速查卡。"
+    }
+  }
+}

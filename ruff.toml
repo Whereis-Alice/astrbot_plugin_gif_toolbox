@@ -1,0 +1,48 @@
+# Lint configuration for astrbot_plugin_gif_toolbox.
+#
+# The plugin targets the Python version AstrBot itself ships with and keeps a
+# fairly wide rule set, minus the checks that fight the plugin architecture
+# (broad "never crash the bot" excepts, deliberate temp-file handles, ...).
+
+target-version = "py310"
+line-length = 100
+extend-exclude = ["data", "assets", "__pycache__"]
+
+[lint]
+select = [
+    "E",      # pycodestyle
+    "W",
+    "F",      # pyflakes
+    "I",      # isort
+    "UP",     # pyupgrade
+    "B",      # bugbear
+    "C4",     # comprehensions
+    "SIM",    # simplify
+    "RET",    # return
+    "PTH",    # pathlib
+    "PIE",
+    "RUF",
+    "ASYNC",
+    "A",      # builtin shadowing
+]
+ignore = [
+    "E501",    # long CJK strings in help text are fine
+    "SIM105",  # contextlib.suppress hides which call may fail
+    "SIM115",  # NamedTemporaryFile(delete=False) handles are closed by hand
+    "RUF001",  # full-width punctuation is intentional in Chinese copy
+    "RUF002",
+    "RUF003",
+    "RET504",  # a named result is often clearer than an inline return
+    "B008",
+    "A003",
+    "A004",    # astrbot.api.event.filter is the framework's public name
+    "ASYNC240", # AstrBot runs on asyncio, not trio/anyio
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S101", "PLR2004"]
+"scripts/*" = ["E402", "T201"]
+
+[format]
+quote-style = "double"
+indent-style = "space"

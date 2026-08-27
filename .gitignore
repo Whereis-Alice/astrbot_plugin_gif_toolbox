@@ -1,7 +1,13 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 .venv/
 venv/
 dist/
 build/
+data/
+.tmp*/
+_cards_preview/
+_raster_preview/
+*.log

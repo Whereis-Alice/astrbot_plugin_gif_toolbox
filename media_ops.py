@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import io
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
 from PIL.Image import DecompressionBombError, DecompressionBombWarning
@@ -175,6 +175,7 @@ def _encode_animation_once(
     durations: list[int],
     output_format: str,
     colors: int,
+    loop: int = 0,
 ) -> bytes:
     if not frames:
         raise MediaOperationError("没有可写入的动画帧")
@@ -193,7 +194,7 @@ def _encode_animation_once(
                 "save_all": True,
                 "append_images": palette_frames[1:],
                 "duration": duration_arg,
-                "loop": 0,
+                "loop": max(0, int(loop)),
                 "disposal": 2,
                 "optimize": False,
             }
@@ -208,7 +209,7 @@ def _encode_animation_once(
                 save_all=True,
                 append_images=rgba_frames[1:],
                 duration=duration_arg,
-                loop=0,
+                loop=max(0, int(loop)),
                 disposal=2,
             )
         else:
@@ -219,7 +220,7 @@ def _encode_animation_once(
                 save_all=True,
                 append_images=rgba_frames[1:],
                 duration=duration_arg,
-                loop=0,
+                loop=max(0, int(loop)),
                 lossless=False,
                 quality=80,
                 method=4,
@@ -266,6 +267,7 @@ def encode_animation(
     durations: list[int],
     options: MediaOptions,
     output_format: str = "GIF",
+    loop: int = 0,
 ) -> tuple[bytes, bool]:
     """Encode an animation and make bounded, deterministic reductions when needed."""
 
@@ -294,7 +296,7 @@ def encode_animation(
                 )
                 for frame in frames
             ]
-        result = _encode_animation_once(candidate_frames, durations, output_format, colors)
+        result = _encode_animation_once(candidate_frames, durations, output_format, colors, loop)
         last_result = result
         if len(result) <= options.max_output_bytes:
             return result, was_reduced
@@ -837,14 +839,22 @@ def crop_grid(
     columns: int,
     margins: tuple[int, int, int, int],
     max_parts: int,
+    options: MediaOptions | None = None,
 ) -> list[bytes]:
-    """Crop an image into a grid and return PNG parts."""
+    """Crop an image into a grid and return PNG parts.
+
+    When options are supplied the source is first bounded by max_side so a
+    huge upload cannot fan out into dozens of huge tiles.
+    """
 
     if not 1 <= rows <= 20 or not 1 <= columns <= 20:
         raise MediaOperationError("网格行列数必须在 1 到 20 之间")
     if rows * columns > max_parts:
         raise MediaOperationError(f"分块数量不能超过 {max_parts}")
-    image = _open_image(data).convert("RGBA")
+    if options is None:
+        image = _open_image(data).convert("RGBA")
+    else:
+        image = fit_within(_open_image(data), options.max_side)
     left, top, right, bottom = margins
     if min(margins) < 0:
         raise MediaOperationError("边距不能为负数")
@@ -865,12 +875,25 @@ def crop_grid(
     return result
 
 
-def decompose_animation(data: bytes, options: MediaOptions) -> list[bytes]:
-    """Turn an animated image into PNG frame bytes."""
+def decompose_animation(
+    data: bytes,
+    options: MediaOptions,
+    indices: Iterable[int] | None = None,
+) -> list[bytes]:
+    """Turn an animated image into PNG frame bytes.
+
+    Supplying indices exports only the requested zero-based frames, which keeps
+    a long animation from exploding into a huge forward message.
+    """
 
     frames, _, animated = _animation_frames(data, options)
     if not animated:
         raise MediaOperationError("这不是 GIF/APNG/WebP 动图")
+    if indices is not None:
+        wanted = [index for index in indices if 0 <= index < len(frames)]
+        if not wanted:
+            raise MediaOperationError("指定的帧编号超出了动图范围")
+        frames = [frames[index] for index in wanted]
     result: list[bytes] = []
     for frame in frames:
         output = io.BytesIO()

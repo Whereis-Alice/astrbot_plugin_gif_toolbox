@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import io
-import os
-import re
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,15 +9,6 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-import astrbot.api.message_components as Comp
-
-from astrbot_plugin_gif_toolbox.main import GifToolboxPlugin
-from astrbot_plugin_gif_toolbox.help_card import (
-    HELP_CARD_COMMANDS,
-    HELP_CARD_SECTIONS,
-    PLUGIN_DISPLAY_NAME,
-    load_help_card,
-)
 from astrbot_plugin_gif_toolbox.media_ops import (
     MediaOperationError,
     MediaOptions,
@@ -32,8 +19,8 @@ from astrbot_plugin_gif_toolbox.media_ops import (
     make_single_image_gif,
     multi_image_to_gif,
     reverse_animation,
-    trim_animation,
     transform_image,
+    trim_animation,
 )
 
 
@@ -458,249 +445,6 @@ class MediaOperationTests(unittest.TestCase):
         with Image.open(io.BytesIO(output)) as image:
             self.assertEqual(image.n_frames, 4)
             self.assertEqual(image.info["duration"], 20)
-
-
-class Message:
-    def __init__(self, message: list[object]) -> None:
-        self.message = message
-
-
-class Event:
-    def __init__(
-        self,
-        message: list[object],
-        bot: object | None = None,
-        message_str: str = "",
-    ) -> None:
-        self.message_obj = Message(message)
-        self.bot = bot
-        self.message_str = message_str
-        self.stopped = False
-
-    def get_messages(self) -> list[object]:
-        return self.message_obj.message
-
-    def stop_event(self) -> None:
-        self.stopped = True
-
-    @staticmethod
-    def plain_result(text: str) -> str:
-        return text
-
-    @staticmethod
-    def chain_result(chain: list[object]) -> list[object]:
-        return chain
-
-
-class SourceResolutionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_help_card_covers_registered_commands_and_handler_returns_png(self) -> None:
-        source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
-        registered_commands = set(re.findall(r'@filter\.command\(\s*"([^"]+)"', source))
-        self.assertEqual(registered_commands, HELP_CARD_COMMANDS)
-        self.assertIn("爱丽丝的GIF工具箱帮助", registered_commands)
-        self.assertIn('"gif工具箱帮助"', source)
-        card_source = "\n".join(
-            f"{entry.command}\n{entry.detail}"
-            for section in HELP_CARD_SECTIONS
-            for entry in section.entries
-        )
-        for command in registered_commands:
-            self.assertIn(f"/{command}", card_source)
-
-        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-        for command in registered_commands:
-            self.assertIn(f"/{command}", readme)
-        self.assertIn("shskjw/astrbot_plugin_gifcaijian", readme)
-        self.assertIn(PLUGIN_DISPLAY_NAME, readme)
-
-        card = load_help_card()
-        self.assertTrue(card.startswith(b"\x89PNG\r\n\x1a\n"))
-        with Image.open(io.BytesIO(card)) as image:
-            self.assertEqual(image.format, "PNG")
-            self.assertEqual(image.width, 2048)
-            self.assertGreater(image.height, 2_000)
-            self.assertLess(image.height, 4_000)
-
-        plugin = GifToolboxPlugin(None, {})
-        event = Event([])
-        handler = plugin.gif_toolbox_help(event)
-        result = await anext(handler)
-        self.assertEqual(result[0].text, f"{PLUGIN_DISPLAY_NAME}命令速查")
-        self.assertTrue(result[1].file.startswith("base64://"))
-        with self.assertRaises(StopAsyncIteration):
-            await anext(handler)
-        self.assertTrue(event.stopped)
-
-    async def test_animation_trim_parser_supports_front_back_and_ranges(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-
-        removal = plugin._parse_animation_trim("gif截取 前10帧 后5帧")
-        self.assertEqual(removal.drop_first, 10)
-        self.assertEqual(removal.drop_last, 5)
-        self.assertIsNone(removal.keep_range)
-
-        frame_range = plugin._parse_animation_trim("gif截取 第12到第60帧")
-        self.assertEqual(frame_range.keep_range, (12, 60))
-        natural_range = plugin._parse_animation_trim("gif截取 第12帧到第60帧")
-        self.assertEqual(natural_range.keep_range, (12, 60))
-
-        with self.assertRaisesRegex(MediaOperationError, "请指定"):
-            plugin._parse_animation_trim("gif截取")
-        with self.assertRaisesRegex(MediaOperationError, "起始帧"):
-            plugin._parse_animation_trim("gif截取 60-12帧")
-        with self.assertRaisesRegex(MediaOperationError, "不能和前后"):
-            plugin._parse_animation_trim("gif截取 前10帧 20-60帧")
-        with self.assertRaisesRegex(MediaOperationError, "1 到 1000000"):
-            plugin._parse_animation_trim("gif截取 前0帧")
-
-    async def test_animation_crop_parser_supports_ratio_size_margins_and_anchor(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-
-        ratio = plugin._parse_animation_crop("gif裁剪 16:9 右上")
-        self.assertEqual(ratio.aspect_ratio, (16, 9))
-        self.assertEqual(ratio.anchor, "top_right")
-
-        size = plugin._parse_animation_crop("gif裁剪 尺寸 512x288 左下")
-        self.assertEqual(size.target_size, (512, 288))
-        self.assertEqual(size.anchor, "bottom_left")
-
-        margins = plugin._parse_animation_crop("gif裁剪 边距 8 上边距 4")
-        self.assertEqual(margins.margins, (8, 4, 8, 8))
-        self.assertEqual(margins.anchor, "center")
-
-        with self.assertRaisesRegex(MediaOperationError, "指定一种"):
-            plugin._parse_animation_crop("gif裁剪")
-        with self.assertRaisesRegex(MediaOperationError, "边距裁剪不支持"):
-            plugin._parse_animation_crop("gif裁剪 边距 8 右上")
-
-    async def test_animation_crop_handler_stops_later_matching_handlers(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-        event = Event([], message_str="gif裁剪 1:1")
-        handler = plugin.crop_animation_gif(event)
-
-        self.assertEqual(await anext(handler), "⏳ 正在整体裁剪动图...")
-        self.assertFalse(event.stopped)
-        self.assertTrue((await anext(handler)).startswith("❌ 未检测到图片"))
-        self.assertFalse(event.stopped)
-        with self.assertRaises(StopAsyncIteration):
-            await anext(handler)
-        self.assertTrue(event.stopped)
-
-    async def test_animation_trim_and_info_handlers_stop_later_matching_handlers(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-        trim_event = Event([], message_str="gif截取 前10帧")
-        trim_handler = plugin.trim_animation_gif(trim_event)
-
-        self.assertEqual(await anext(trim_handler), "⏳ 正在按帧截取动图...")
-        self.assertTrue((await anext(trim_handler)).startswith("❌ 未检测到图片"))
-        with self.assertRaises(StopAsyncIteration):
-            await anext(trim_handler)
-        self.assertTrue(trim_event.stopped)
-
-        info_event = Event([], message_str="gif信息")
-        info_handler = plugin.inspect_gif(info_event)
-        self.assertEqual(await anext(info_handler), "⏳ 正在读取动图信息...")
-        self.assertTrue((await anext(info_handler)).startswith("❌ 未检测到图片"))
-        with self.assertRaises(StopAsyncIteration):
-            await anext(info_handler)
-        self.assertTrue(info_event.stopped)
-
-    async def test_transform_handler_stops_later_matching_handlers(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-        event = Event([])
-        handler = plugin._apply_image_transform(event, "invert", "反色")
-
-        self.assertEqual(await anext(handler), "⏳ 正在处理反色...")
-        self.assertFalse(event.stopped)
-        self.assertTrue((await anext(handler)).startswith("❌ 未检测到图片"))
-        self.assertFalse(event.stopped)
-        with self.assertRaises(StopAsyncIteration):
-            await anext(handler)
-        self.assertTrue(event.stopped)
-
-    async def test_animation_reverse_handler_stops_later_matching_handlers(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-        event = Event([], message_str="倒放")
-        handler = plugin.reverse_gif(event)
-
-        self.assertEqual(await anext(handler), "⏳ 正在倒放动图...")
-        self.assertTrue((await anext(handler)).startswith("❌ 未检测到图片"))
-        with self.assertRaises(StopAsyncIteration):
-            await anext(handler)
-        self.assertTrue(event.stopped)
-
-    async def test_speed_handler_stops_later_matching_handlers(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-        event = Event([])
-        handler = plugin._change_speed(event, 2, 2, "调速")
-
-        self.assertEqual(await anext(handler), "⏳ 正在处理 调速 2倍...")
-        self.assertFalse(event.stopped)
-        self.assertTrue((await anext(handler)).startswith("❌ 未检测到图片"))
-        self.assertFalse(event.stopped)
-        with self.assertRaises(StopAsyncIteration):
-            await anext(handler)
-        self.assertTrue(event.stopped)
-
-    async def test_at_avatar_fallback_is_limited_to_onebot_events(self) -> None:
-        plugin = GifToolboxPlugin(None, {})
-        message = [Comp.At(qq=2127074778)]
-
-        self.assertIsNone(plugin._at_avatar_candidate(Event(message)))
-        candidate = plugin._at_avatar_candidate(Event(message, object()))
-        self.assertIsNotNone(candidate)
-        assert candidate is not None
-        self.assertEqual(
-            candidate.reference,
-            "https://q1.qlogo.cn/g?b=qq&nk=2127074778&s=640",
-        )
-
-    async def test_file_uri_base64_and_reply_chain_are_supported(self) -> None:
-        expected = image_bytes((1, 2, 3, 255))
-        descriptor, filename = tempfile.mkstemp(suffix=".png")
-        os.close(descriptor)
-        path = Path(filename)
-        path.write_bytes(expected)
-        try:
-            plugin = GifToolboxPlugin(None, {})
-            settings = plugin._settings()
-            for component in (
-                Comp.Image(str(path.as_uri())),
-                Comp.Image.fromBytes(expected),
-                Comp.Reply(id="1", chain=[Comp.Image(str(path))]),
-            ):
-                self.assertEqual(
-                    await plugin._load_image(Event([component]), settings),
-                    expected,
-                )
-        finally:
-            path.unlink(missing_ok=True)
-
-    async def test_onebot_file_id_fallback_is_supported(self) -> None:
-        expected = image_bytes((4, 5, 6, 255))
-        descriptor, filename = tempfile.mkstemp(suffix=".png")
-        os.close(descriptor)
-        path = Path(filename)
-        path.write_bytes(expected)
-
-        class Api:
-            async def call_action(self, action: str, **kwargs: object) -> dict[str, str]:
-                self.action = action
-                self.kwargs = kwargs
-                return {"file": str(path)}
-
-        class Bot:
-            api = Api()
-
-        try:
-            plugin = GifToolboxPlugin(None, {})
-            settings = plugin._settings()
-            event = Event([Comp.Image("onebot-file-id")], Bot())
-            self.assertEqual(await plugin._load_image(event, settings), expected)
-            self.assertEqual(event.bot.api.action, "get_file")
-            self.assertEqual(event.bot.api.kwargs, {"file_id": "onebot-file-id"})
-        finally:
-            path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

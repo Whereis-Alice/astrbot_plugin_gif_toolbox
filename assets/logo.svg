@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="GIF Toolbox">
+  <defs>
+    <linearGradient id="gtBase" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12b8d4"/>
+      <stop offset=".48" stop-color="#4de2ff"/>
+      <stop offset="1" stop-color="#a86bff"/>
+    </linearGradient>
+    <linearGradient id="gtSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".38"/>
+      <stop offset=".55" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="gtFrame" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".96"/>
+      <stop offset="1" stop-color="#e6f6ff" stop-opacity=".88"/>
+    </linearGradient>
+    <linearGradient id="gtPlay" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b2a55"/>
+      <stop offset="1" stop-color="#6d3bb5"/>
+    </linearGradient>
+    <filter id="gtShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#06121f" flood-opacity=".34"/>
+    </filter>
+  </defs>
+
+  <rect x="24" y="24" width="464" height="464" rx="116" fill="url(#gtBase)"/>
+  <rect x="24" y="24" width="464" height="464" rx="116" fill="url(#gtSheen)"/>
+  <rect x="24" y="24" width="464" height="464" rx="116" fill="none" stroke="#ffffff" stroke-opacity=".34" stroke-width="4"/>
+
+  <g filter="url(#gtShadow)">
+    <rect x="118" y="112" width="230" height="176" rx="30" fill="#ffffff" fill-opacity=".24"/>
+    <rect x="118" y="112" width="230" height="176" rx="30" fill="none" stroke="#ffffff" stroke-opacity=".5" stroke-width="5"/>
+    <rect x="150" y="150" width="230" height="176" rx="30" fill="#ffffff" fill-opacity=".4"/>
+    <rect x="150" y="150" width="230" height="176" rx="30" fill="none" stroke="#ffffff" stroke-opacity=".62" stroke-width="5"/>
+    <rect x="182" y="188" width="230" height="176" rx="30" fill="url(#gtFrame)"/>
+    <path d="M243 236.5 L243 315.5 L311 276 Z" fill="url(#gtPlay)"/>
+  </g>
+
+  <g fill="#0d1b2e" fill-opacity=".2">
+    <rect x="150" y="392" width="212" height="18" rx="9"/>
+  </g>
+  <g fill="#ffffff" fill-opacity=".9">
+    <rect x="150" y="392" width="212" height="18" rx="9" fill-opacity=".34"/>
+    <rect x="150" y="392" width="96" height="18" rx="9"/>
+    <circle cx="246" cy="401" r="17" fill="#ffffff"/>
+    <circle cx="246" cy="401" r="7" fill="#6d3bb5" fill-opacity=".85"/>
+  </g>
+
+  <path d="M394 96 L404 128 L436 138 L404 148 L394 180 L384 148 L352 138 L384 128 Z"
+        fill="#ffffff" fill-opacity=".96"/>
+  <path d="M330 66 L335.5 82 L351 87.5 L335.5 93 L330 109 L324.5 93 L309 87.5 L324.5 82 Z"
+        fill="#ffffff" fill-opacity=".74"/>
+</svg>

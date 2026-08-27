@@ -1,5 +1,75 @@
 # 更新日志
 
+## v3.0.0 - 2026-08-28
+
+彻底重写版本。架构、卡片、指令文案全部重做，并新增 Dashboard 工具箱 WebUI。
+
+### 新增
+
+- **工具箱 WebUI**：Dashboard 内置可视化工作台，7 个视图（工作台 / 素材库 / 帧时间轴 / 拆分·合成 / 速查卡 / 指令速查 / 关于），15 条后端路由，51 个可组合操作，支持最多 12 步处理链。素材只存内存（默认 192 MB / 3600 s，超限自动淘汰），主题与视图偏好持久化到插件 KV。`webui_enabled` 可整体关闭。
+- **插件 Logo**：新增 `assets/logo.svg` 与 `assets/logo.png`，WebUI 与速查卡共用。
+- **字符画**（对齐 `kamicry/astrbot_plugin_char_draw`）：`字符画` 输出 ASCII 图片，`字符文本` 输出可直接复制的文本；4 套字符集（标准 / 精细 / 方块 / 简约）+ 自定义字符集，支持彩色与反色，动图逐帧渲染。
+- **节奏类新指令**：`回旋`（正放接倒放）、`抽帧`、`补帧`、`定循环`。
+- **剪辑类新指令**：`动图瘦身`（压到目标体积）、`转格式`（GIF / APNG / WebP / PNG / JPEG 互转）。
+- **变换类新指令**：`旋转`（任意角度自动扩边）、`缩放`（倍数 / 目标尺寸 / 单边约束）。
+- **滤镜类新指令**：`调色`、`故障`、`浮雕`、`描边`、`圆角`、`裁圆`、`抠白`、`模糊`、`像素化`、`锐化`，共 29 种滤镜，全部可作用于动图并保留透明通道。
+- **文字类新指令**：`水印`（含平铺模式与透明度）。
+- **合成类新指令**：`拼图`、`导出精灵图`、`动图转视频`。
+- **6 套主题**：midnight 午夜霓虹 / aurora 极光 / blueprint 蓝图 / sakura 樱绯 / paper 素笺 / sunset 落日，速查卡与 WebUI 共用 39 个 CSS 设计令牌。
+- **双语 i18n**：`.astrbot-plugin/i18n/` 下的 `zh-CN` / `en-US` 语言包，配置面板与页面标题跟随 Dashboard 语言。
+- **测试体系**：9 个测试模块、300 项测试（含数百条 subTest 断言），覆盖参数解析、素材提取、动图操作、滤镜、字符画、卡片渲染、WebUI 服务层与 main.py 指令注册契约。
+
+### 变更
+
+- **卡片系统完全重置**：不只是换配色，而是重做版式、栅格、字体层级、光影与图标系统。新增 `cards/` 包（`themes` 设计令牌 / `template` HTML 渲染 / `raster` 纯 Pillow 兜底），删除旧的 `help_card.py` 与 `assets/gif_toolbox_help.png`。渲染方式可配（`card_renderer`：auto / asset / html / raster / text）。
+- **架构拆分**：单文件 `main.py` 拆为 13 个模块（catalog / settings / parsing / sources / media_ops / media_effects / char_art / cards / webapi 等），`main.py` 只保留入口与编排。
+- **指令文案全部重写**：52 条指令的触发词、用法示例、忙碌提示与错误反馈全部改写，错误信息带可操作建议而不是堆栈。
+- **统一驱动**：所有 handler 走同一个 `_run` 异步驱动，统一处理忙碌提示、超时、分级异常与 `stop_event()`。
+- **指令注册现代化**：移除已废弃的 `@register` 装饰器，统一使用 `@filter.command(name, alias={...}, priority=10)`，不再混用 regex 匹配。
+- **状态存储**：改用 AstrBot 的异步 KV API（`get_kv_data` / `put_kv_data`）。
+- `metadata.yaml` 声明 `astrbot_version: ">=4.16,<5"`。
+- 新增 `ruff.toml`，全仓库 `ruff check` 零告警。
+- README 完全重写。
+
+### 修复（29 项）
+
+1. `合成2gif` 与 `精灵图` 重复注册同一处理器 —— 改为别名。
+2. 各 handler 的 `stop_event()` 调用时机不一致，部分分支漏调导致事件继续传播 —— 统一收口到 `_run` 的 `finally`。
+3. `动图分解` 未校验 `max_forward_parts`，长动图会构造出超大合并转发。
+4. `crop_grid` 未走 `fit_within`，超大图切图时内存暴涨。
+5. `_load_video_path` 未捕获 `OSError`，临时文件写失败会抛裸异常。
+6. 方法名与 `image_to_line_art` 撞名导致递归 —— 改名 `cmd_line_art`。
+7. `main.py` 体积失控、职责混杂 —— 拆分为 13 个模块。
+8. 按 URL 下载素材缺少 SSRF 防护，可被诱导访问内网。
+9. `_conf_schema.json` 的键名与代码读取的键名不一致，大量配置项形同虚设。
+10. 使用了已废弃的 `@register` 装饰器。
+11. `动图瘦身` 在某些输入下输出反而比原图更大。
+12. imageio 调用重复传入 `-pix_fmt`，ffmpeg 报错退出。
+13. `css_variable_block` 的缩进参数计算错误，生成的 CSS 缩进错乱。
+14. 卡片 `::after` 光晕层盖住正文内容。
+15. 等宽字体回退链缺 CJK，中文等宽场景显示异常。
+16. 符号图标在缺字体的容器里渲染成豆腐块。
+17. 卡片光晕使用矩形叠加，边界出现可见接缝。
+18. 半透明 `surface` 被 `putalpha` 整层覆盖，玻璃质感丢失。
+19. WebUI 图像处理在事件循环里同步执行，阻塞整个 Dashboard —— 改走 `asyncio.to_thread`。
+20. `parse_watermark` 把裸数字误判为透明度，导致 `水印 60` 拿不到文字。
+21. `parse_collage_layout` 同样误吞裸数字。
+22. `TEXT_POSITIONS` 别名覆盖不足，常见中文方位词识别失败。
+23. 缺少超时保护，异常输入可让处理无限期挂住 —— 加 `asyncio.wait_for`。
+24. WebUI 的 `[hidden]` 被 `.view{display:flex}` 覆盖，隐藏视图仍然显示。
+25. `parse_margins` 强制要求关键词，`边距8` 这类简写解析失败。
+26. `parse_adjustments` 缺 `锐度` 关键词；`parse_frame_selection` 无法解析 `1,3,5-7` 这类逗号列表。
+27. `find_command` 不剥指令前缀且是 O(n) 线性扫描 —— 改为剥前缀 + `lru_cache` 索引。
+28. `resolve_ramp` 吞掉自定义字符集末尾的空格，最亮档位丢失。
+29. `webapi.edit_frames` 泄漏 `MediaOperationError`，前端收到 500 而不是可读的错误提示（其余路径都已翻译为 `ToolboxWebError`）。
+
+### 其它优化
+
+- WebUI 偏好保存加防抖与去重，避免高频写 KV。
+- `_conf_schema.json` 为枚举项补齐 `options` / `labels`，配置面板改为下拉选择。
+- `catalog.py` 成为指令清单的单一事实来源，指令表、速查卡、WebUI 与测试全部由它派生，杜绝文档漂移。
+- 新增 `scripts/build_theme_css.py` 与 `scripts/render_cards.py`，主题改动可一键重建 CSS 与 6 张速查卡。
+
 ## v2.5.2 - 2026-08-07
 
 - 统一展示品牌为“爱丽丝的GIF工具箱”：更新插件列表名称、运行时回复署名、README 和内置命令速查图。

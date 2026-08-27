@@ -1,0 +1,159 @@
+{
+  "metadata": {
+    "display_name": "Alice's GIF Toolbox",
+    "short_desc": "52 chat commands plus a Dashboard studio for images and animations.",
+    "desc": "An image and animation workbench for AstrBot: 52 chat commands plus a Dashboard WebUI studio. Retime, reverse and boomerang animations, drop or interpolate frames, crop, trim and shrink, convert between containers, apply 29 filters, build character art, add captions and watermarks, tile collages, slice grids, and move between sprite sheets, GIF/APNG/WebP and MP4."
+  },
+  "config": {
+    "max_input_mb": {
+      "description": "Maximum size of a single input asset (MB)",
+      "hint": "Anything larger is rejected before decoding so the bot stays responsive."
+    },
+    "max_output_mb": {
+      "description": "Maximum size of the produced result (MB)",
+      "hint": "Oversized output is retried with downscaling, frame dropping and palette reduction."
+    },
+    "timeout_seconds": {
+      "description": "Per-request processing timeout (seconds)",
+      "hint": "The task is abandoned with a notice once this elapses."
+    },
+    "max_side": {
+      "description": "Maximum length of the longest edge (pixels)",
+      "hint": "Input is scaled to fit this box before any processing."
+    },
+    "max_frames": {
+      "description": "Maximum number of animation frames",
+      "hint": "Longer animations are truncated; higher values use more memory."
+    },
+    "gif_max_colors": {
+      "description": "GIF palette size",
+      "hint": "8-256. Smaller palettes are lighter but show more banding."
+    },
+    "max_forward_parts": {
+      "description": "Maximum images per forwarded message",
+      "hint": "Used by commands that emit many images, such as frame decomposition and grid slicing."
+    },
+    "max_multi_images": {
+      "description": "Maximum images accepted by multi-image commands",
+      "hint": "Applies to multi-image GIF assembly and collages."
+    },
+    "default_speed_factor": {
+      "description": "Default factor for speed up / slow down",
+      "hint": "Used when the command is sent without an explicit factor."
+    },
+    "default_grid_rows": {
+      "description": "Default row count for grid slicing",
+      "hint": "Combined with the column count to decide the slice density."
+    },
+    "default_grid_columns": {
+      "description": "Default column count for grid slicing",
+      "hint": "Rows x columns must stay within the forwarded-message limit."
+    },
+    "default_frame_duration_ms": {
+      "description": "Default per-frame duration when assembling animations (ms)",
+      "hint": "100 ms is roughly 10 FPS."
+    },
+    "default_gif_frames": {
+      "description": "Default frame count when turning one image into an animation",
+      "hint": "More frames means a larger file."
+    },
+    "video_max_duration_seconds": {
+      "description": "Maximum clip length for video-to-animation (seconds)",
+      "hint": "Longer clips are more likely to exceed the output size limit."
+    },
+    "video_default_fps": {
+      "description": "Default frame rate for video-to-animation",
+      "hint": "8-15 FPS is usually smooth enough."
+    },
+    "video_default_scale": {
+      "description": "Default scale for video-to-animation",
+      "hint": "0.1-1.0, relative to the source resolution."
+    },
+    "animation_output_format": {
+      "description": "Default animation container",
+      "hint": "Used when assembling animations from still images; existing animations keep their original container.",
+      "labels": [
+        "GIF (widest support)",
+        "APNG (true colour + alpha)",
+        "WebP (smallest files)"
+      ]
+    },
+    "speed_allow_frame_drop": {
+      "description": "Allow frame dropping for extreme speed-ups",
+      "hint": "With this off, very high factors may stall at the minimum per-frame duration."
+    },
+    "enable_at_avatar": {
+      "description": "Use the avatar of a mentioned user as input",
+      "hint": "When no image is attached but someone is mentioned, their avatar is fetched."
+    },
+    "age_default_times": {
+      "description": "Default number of recompression passes for the aging effect",
+      "hint": "More passes look older and blurrier."
+    },
+    "char_art_default_width": {
+      "description": "Default column count for character art",
+      "hint": "20-200. Wider output is more detailed but slower."
+    },
+    "char_art_font_path": {
+      "description": "Monospace font path for character art and cards",
+      "hint": "Leave empty to auto-detect a monospace CJK font on the host."
+    },
+    "card_theme": {
+      "description": "Default cheat-sheet card theme",
+      "hint": "Used when the help command is sent in chat.",
+      "labels": [
+        "Midnight — neon dark",
+        "Aurora — glass dark",
+        "Sakura — soft light",
+        "Blueprint — technical grid",
+        "Paper — print light",
+        "Sunset — warm dark"
+      ]
+    },
+    "card_renderer": {
+      "description": "Cheat-sheet card renderer",
+      "hint": "auto falls back through prerendered asset, headless browser, local raster and plain text; text sends the plain-text sheet only.",
+      "labels": [
+        "auto — fall back automatically (recommended)",
+        "asset — prerendered image only",
+        "html — headless browser",
+        "raster — local Pillow drawing",
+        "text — plain text only"
+      ]
+    },
+    "allow_private_network": {
+      "description": "Allow downloading assets from private or loopback addresses",
+      "hint": "Off by default to prevent SSRF. Enable only for a trusted in-network image host."
+    },
+    "webui_enabled": {
+      "description": "Enable the Dashboard toolbox WebUI",
+      "hint": "When off, no web routes are registered. Chat commands keep working."
+    },
+    "webui_theme": {
+      "description": "Default WebUI theme",
+      "hint": "Applied the first time the page opens; afterwards the in-page choice wins.",
+      "labels": [
+        "Midnight — neon dark",
+        "Aurora — glass dark",
+        "Sakura — soft light",
+        "Blueprint — technical grid",
+        "Paper — print light",
+        "Sunset — warm dark"
+      ]
+    },
+    "webui_session_mb": {
+      "description": "In-memory asset library budget for the WebUI (MB)",
+      "hint": "Assets live in memory only; the oldest entries are evicted once the budget is exceeded."
+    },
+    "webui_session_ttl_seconds": {
+      "description": "How long WebUI assets are kept (seconds)",
+      "hint": "Idle assets are released automatically after this period."
+    }
+  },
+  "pages": {
+    "toolbox": {
+      "title": "GIF Toolbox",
+      "description": "Upload assets, chain operations, edit frames, split and compose, and export cheat-sheet cards."
+    }
+  }
+}
