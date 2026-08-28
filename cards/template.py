@@ -6,7 +6,7 @@ every command is a typographic row, and a three-column footer.
 
 Public API::
 
-    build_card_html(theme, prefix="/", version="v3.1.2") -> str
+    build_card_html(theme, prefix="/", version="v3.1.3") -> str
     LOGO_SVG        # standalone 512x512 logo, also written to assets/logo.svg
     CARD_WIDTH      # nominal CSS width; render at scale 2 for retina output
 """
@@ -651,7 +651,7 @@ def build_card_html(
     theme: Theme | str,
     *,
     prefix: str = "/",
-    version: str = "v3.1.2",
+    version: str = "v3.1.3",
     width: int = CARD_WIDTH,
     columns: int = CARD_COLUMNS,
 ) -> str:

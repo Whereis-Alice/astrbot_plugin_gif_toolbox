@@ -8,7 +8,7 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4`
 
-![version](https://img.shields.io/badge/version-v3.1.2-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.1.3-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
@@ -403,6 +403,19 @@ webapi.py            WebUI 后端（15 条路由、51 个操作、内存素材�
 pages/toolbox/       WebUI 前端（原生 JS，7 个视图）
 tests/               9 个测试模块、315 项测试
 ```
+
+## v3.1.3 有什么变化
+
+工作台重置了第二遍 —— 这回动的是**框架**，成品展示变成屏幕的绝对重心。
+
+- **顶栏发号施令**：「素材源 / 加工序 / 流水线 / 对比原图 / 清空 / 开始处理」全部收进工作台顶栏，舞台上再没有按钮抢视觉。
+- **操作库变浮层**：不再常驻占一整列。点「加工序」从顶栏下方展开，选完参数排入流水线即自动收起，点遮罩或 Esc 也能退。
+- **流水线变抽屉**：贴舞台右缘滑出，步骤数直接显示在顶栏按钮的角标上。窄屏自动改成底部 sheet。
+- **素材源变细栏**：262px 的窄栏，点竖排把手收起只剩 46px，宽度全部让给成品。
+- **成品占屏翻倍**：成品画布占视图高度从旧布局的 0.32~0.47 提到 **0.38~0.74**；紧凑模式现在在所有视口都比标准模式更大。
+- **舞台三态**：没素材时是引导空态，选中素材是输入预览，处理完是成品并可一键「对比原图」；字符画这类文本产物走等宽文本渲染而不是塞进图片框。
+- 六档视口（1920×1080 / 1600×900 / 1440×900 / 1366×768 / 1180×800 / 900×820）× 11 个交互阶段真实浏览器实测：
+  零报错、零裂图、零裁切，页面与视图滚动量全为 0。
 
 ## v3.1.2 有什么变化
 

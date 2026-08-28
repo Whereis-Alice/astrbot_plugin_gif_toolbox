@@ -59,6 +59,13 @@ const state = {
   cardBusy: new Set(),
   cmdQuery: "",
   savingState: false,
+  /* 工作台外壳：素材源栏是否展开、操作库浮层 / 流水线抽屉是否打开、成品是否对比原图 */
+  railOpen: true,
+  opsJustOpened: false,
+  pipeJustGrew: false,
+  opsOpen: false,
+  pipeOpen: false,
+  stageCompare: false,
 };
 
 /* ---- tiny helpers ------------------------------------------------------- */
@@ -274,13 +281,18 @@ let stateTimer = null;
 let stateSaved = "";
 
 function prefSignature() {
-  return JSON.stringify({ theme: state.theme, view: state.view, dense: state.dense });
+  return JSON.stringify({ theme: state.theme, view: state.view, dense: state.dense, rail: state.railOpen });
 }
 
 /** 记下后端已经持有的偏好，避免开场立刻重复写一次 KV。 */
 function seedSavedPrefs(payload) {
   stateSaved = payload
-    ? JSON.stringify({ theme: payload.theme, view: payload.view, dense: !!payload.dense })
+    ? JSON.stringify({
+        theme: payload.theme,
+        view: payload.view,
+        dense: !!payload.dense,
+        rail: payload.rail === undefined ? true : !!payload.rail,
+      })
     : prefSignature();
 }
 
@@ -301,7 +313,9 @@ function saveState() {
     }
     state.savingState = true;
     try {
-      await apiPost("state", { state: { theme: state.theme, view: state.view, dense: state.dense } });
+      await apiPost("state", {
+        state: { theme: state.theme, view: state.view, dense: state.dense, rail: state.railOpen },
+      });
       stateSaved = pending;
     } catch {
       /* 偏好保存失败无需打断用户 */
@@ -380,9 +394,14 @@ function render(view = state.view) {
 
 /* ---- shared fragments -------------------------------------------------- */
 
-function emptyState(title, hint, action = "") {
+/**
+ * 空态图形。以前这里是 <img src="./assets/logo.svg">：多主题下配色对不上，
+ * 而且要为一张纯装饰图再发一次 HTTP 请求 —— 静态资源一旦取不到就变成裂图占位方块（#41）。
+ * 改成内联 sprite 后随主题走 currentColor，且永远不会加载失败。
+ */
+function emptyState(title, hint, action = "", glyph = "frame") {
   return `<div class="empty">
-    <img src="./assets/logo.svg" alt="" />
+    <span class="empty-glyph">${icon(glyph, "xxl")}</span>
     <strong>${esc(title)}</strong>
     <span>${esc(hint)}</span>
     ${action}
@@ -582,147 +601,280 @@ function stepHtml(step, index) {
   </div>`;
 }
 
-function resultPanelHtml() {
-  const result = state.result;
-  if (!result) {
-    return `<div class="panel fill"><div class="panel-head">
-        <div><span class="eyebrow">Output</span><h2>成品</h2></div>
-        <div class="head-actions"><span class="badge">待出片</span></div>
-      </div>
-      <div class="panel-body">${emptyState("还没有产物", "左边挑素材 → 中间加步骤 → 点「开始处理」。")}</div>
-    </div>`;
-  }
+/* ==========================================================================
+ * Studio · 顶栏 + 素材源栏 + 成品舞台 + 操作库浮层 + 流水线抽屉
+ *
+ * v3.1.3 起工作台不再是"三列平分"。操作库与流水线都收进顶栏触发的浮层／抽屉，
+ * 常驻区只剩一条可折叠的素材源细栏和一块占满剩余空间的成品舞台 ——
+ * 这一页的主角是出片，其余都是随手取用的工具。
+ * ========================================================================== */
 
-  const applied = (result.applied || []).map((label) => `<span class="chip mono">${esc(label)}</span>`).join("");
-  const notes = (result.notes || [])
-    .map((note) => `<div class="note">${icon("info")}<span>${esc(note)}</span></div>`)
+/** 舞台当前处于哪一档，决定右上角的状态标签与画布留白策略。 */
+/** 重渲工作台时暂存操作库滚动位置，避免连点加工序后列表跳回顶部。 */
+let pendingOpScroll = null;
+
+const STAGE_STATE = {
+  empty: "待投喂",
+  input: "待处理",
+  result: "已出片",
+  text: "文本产物",
+};
+
+function outputFormatOptions() {
+  const formats = state.meta.formats;
+  const fallback = "跟随默认 (" + state.meta.defaults.animation_output_format + ")";
+  return ["", ...formats.animation, ...formats.static]
+    .map((f) => `<option value="${esc(f)}"${f === state.outputFormat ? " selected" : ""}>${f ? esc(f) : esc(fallback)}</option>`)
     .join("");
+}
 
-  let body;
-  let actions = "";
-  if (result.kind === "text") {
-    body = `<pre class="output">${esc(result.text || "")}</pre>`;
-    actions = `<button type="button" class="btn sm" data-act="copy-text">${icon("copy")}复制文本</button>`;
-  } else {
-    const asset = result.result || {};
-    body = `<div class="preview checker"${asset.preview ? ` data-act="zoom-asset" data-token="${esc(asset.token)}" title="点开放大看"` : ""}>
-        ${asset.preview ? `<img src="${esc(asset.preview)}" alt="处理结果" />` : icon("library", "xl")}
-        <span class="preview-hint">${esc(assetBadges(asset))}</span>
-      </div>
-      ${previewNote(asset)}`;
-    actions = `<button type="button" class="btn primary sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载</button>
-      <button type="button" class="btn sm" data-act="zoom-asset" data-token="${esc(asset.token)}">${icon("expand")}放大看</button>
-      <button type="button" class="btn sm" data-act="pick" data-token="${esc(asset.token)}">${icon("refresh")}作为新输入</button>`;
-  }
+/* ---- 顶栏 ---------------------------------------------------------------- */
 
-  const cost = result.elapsed_ms === undefined || result.elapsed_ms === null
-    ? ""
-    : `<span class="badge ok">${esc(fmtMs(result.elapsed_ms))}</span>`;
+function studioBarHtml(asset) {
+  const limits = state.meta.limits;
+  const steps = state.steps.length;
 
-  return `<div class="panel fill"><div class="panel-head">
-      <div><span class="eyebrow">Output</span><h2>成品</h2></div>
-      <div class="head-actions">${cost}${actions}</div>
+  const inputChip = asset
+    ? `<span class="bar-chip" title="${esc((asset.name || asset.token) + " · " + assetBadges(asset))}">
+        <i class="bar-dot is-live"></i><em>输入</em><b>${esc(asset.name || asset.token)}</b>
+        <small>${esc(asset.format)}${asset.animated ? " · " + asset.frames + "f" : ""}</small>
+      </span>`
+    : `<span class="bar-chip is-idle"><i class="bar-dot"></i><em>输入</em><b>还没挑素材</b></span>`;
+
+  return `<div class="studio-bar">
+    <div class="pop-anchor">
+      <button type="button" class="btn accent${state.opsOpen ? " is-on" : ""}" data-act="toggle-ops"
+        aria-expanded="${state.opsOpen ? "true" : "false"}" aria-haspopup="dialog"
+        title="打开操作库，挑一道工序排进流水线">${icon("wand")}加工序${icon("caret", "sm")}</button>
+      ${state.opsOpen ? opPopHtml() : ""}
     </div>
-    <div class="panel-body">
-      ${applied ? `<div class="chips tight">${applied}</div>` : ""}
-      ${body}
-      ${notes ? `<div class="notes">${notes}</div>` : ""}
-    </div>
+    <button type="button" class="btn${state.pipeOpen ? " is-on" : ""}" data-act="toggle-pipe"
+      aria-expanded="${state.pipeOpen ? "true" : "false"}" title="展开 / 收起流水线抽屉">
+      ${icon("layers")}流水线<span class="btn-count${steps ? " is-live" : ""}">${steps}<i>/${limits.max_chain}</i></span>
+    </button>
+    ${steps ? `<button type="button" class="icon-btn danger" data-act="clear-steps" title="清空流水线">${icon("trash")}</button>` : ""}
+    <span class="bar-div"></span>
+    ${inputChip}
+    <span class="spacer"></span>
+    <span class="foot-label">出片</span>
+    <div class="select-wrap compact"><select id="output-format" title="输出格式">${outputFormatOptions()}</select></div>
+    <button type="button" class="btn primary" data-act="run"${steps && asset ? "" : " disabled"}
+      title="开始处理（Ctrl / ⌘ + Enter）">${icon("play")}开始处理</button>
   </div>`;
 }
 
+/** 操作库浮层：锚在「加工序」按钮下方，搜索优先，点一下即排队，可连点多道。 */
+function opPopHtml() {
+  return `<div class="op-pop" id="op-pop" role="dialog" aria-label="操作库">
+    <div class="op-pop-head">
+      <span class="eyebrow">Operations</span>
+      <strong>操作库</strong>
+      <span class="badge accent">${pipelineOps().length} 道</span>
+      <span class="spacer"></span>
+      <span class="pop-hint">点一下即排进流水线，可连点</span>
+      <button type="button" class="icon-btn" data-act="close-overlays" title="关闭（Esc）">${icon("close")}</button>
+    </div>
+    ${opPickerHtml()}
+  </div>`;
+}
+
+/* ---- 素材源细栏 --------------------------------------------------------- */
+
+function studioRailHtml(asset) {
+  const limits = state.meta.limits;
+  const count = state.assets.length;
+
+  if (!state.railOpen) {
+    return `<aside class="rail is-closed">
+      <button type="button" class="rail-peek" data-act="toggle-rail" title="展开素材源栏">
+        ${icon("chev-right")}
+        <span class="rail-vert">素材源</span>
+        <span class="badge${count ? " accent" : ""}">${count}</span>
+      </button>
+    </aside>`;
+  }
+
+  const pool = count
+    ? `<div class="pool">${state.assets.map((a) => thumbHtml(a, { selected: a.token === state.selected })).join("")}</div>`
+    : emptyState("还没有素材", "拖一张图进来，或粘一条公网直链。", "", "upload");
+
+  const pick = asset
+    ? `<div class="rail-pick">
+        <b title="${esc(asset.name || asset.token)}">${esc(asset.name || asset.token)}</b>
+        <span class="mono">${esc(assetBadges(asset))}</span>
+        ${previewNote(asset)}
+        <div class="rail-pick-acts">
+          <button type="button" class="btn ghost sm" data-act="zoom-asset" data-token="${esc(asset.token)}">${icon("expand")}看原图</button>
+          ${asset.animated && asset.format !== "MP4"
+            ? `<button type="button" class="btn ghost sm" data-act="open-timeline" data-token="${esc(asset.token)}">${icon("timeline")}逐帧</button>`
+            : `<button type="button" class="btn ghost sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载</button>`}
+        </div>
+      </div>`
+    : `<p class="field-hint">点一张缩略图，把它设成当前输入。</p>`;
+
+  return `<aside class="rail">
+    <section class="panel fill">
+      <div class="panel-head">
+        <div><span class="eyebrow">Input</span><h2>素材源</h2></div>
+        <div class="head-actions">
+          <span class="badge${count ? " accent" : ""}">${count}</span>
+          <a class="icon-btn" href="#/library" title="到素材库看大图与全部动作">${icon("library")}</a>
+          <button type="button" class="icon-btn" data-act="toggle-rail" title="收起素材源栏">${icon("chev-left")}</button>
+        </div>
+      </div>
+      <div class="panel-body dense">
+        <label class="dropzone slim" id="dropzone">
+          ${icon("upload", "lg")}
+          <span class="dz-text">
+            <strong>拖进来，或点这里挑文件</strong>
+            <small>GIF · APNG · WebP · PNG · JPEG · MP4 · 单个 ≤ ${fmtBytes(limits.max_input_bytes)}</small>
+          </span>
+          <input type="file" id="file-input" accept="image/*,video/mp4" multiple />
+        </label>
+        <div class="urlbar">
+          <input type="url" id="url-input" placeholder="粘贴公网直链 https://…" spellcheck="false" />
+          <button type="button" class="btn" data-act="fetch-url">${icon("link")}抓取</button>
+        </div>
+        ${pool}
+        ${pick}
+      </div>
+    </section>
+  </aside>`;
+}
+
+/* ---- 成品舞台 ----------------------------------------------------------- */
+
+/** 舞台上的一块画面：棋盘垫底 + 图像自适应 + 底部一行规格说明。 */
+function stageMediaHtml(item, label) {
+  const src = item && item.preview;
+  const zoom = src ? ` data-act="zoom-asset" data-token="${esc(item.token)}" title="点开看原尺寸"` : "";
+  return `<figure class="stage-media">
+    <span class="stage-media-box checker"${zoom}>
+      ${src ? `<img src="${esc(src)}" alt="${esc(label || item.name || "预览")}" />` : icon("frame", "xxl")}
+    </span>
+    <figcaption>${label ? `<b>${esc(label)}</b>` : ""}<span class="mono">${esc(assetBadges(item))}</span></figcaption>
+  </figure>`;
+}
+
+function stageHtml(asset) {
+  const result = state.result;
+  const isText = !!(result && result.kind === "text");
+  const out = result && !isText ? (result.result || null) : null;
+  const canCompare = !!(out && asset && out.token !== asset.token && out.preview && asset.preview);
+  const compare = canCompare && state.stageCompare;
+
+  let mode = "empty";
+  let body;
+  let float = "";
+
+  if (isText) {
+    mode = "text";
+    body = `<pre class="output">${esc(result.text || "")}</pre>`;
+    float = `<button type="button" class="btn sm" data-act="copy-text">${icon("copy")}复制文本</button>`;
+  } else if (out) {
+    mode = "result";
+    body = compare
+      ? `<div class="stage-pair">${stageMediaHtml(asset, "原图")}${stageMediaHtml(out, "成品")}</div>`
+      : stageMediaHtml(out, "");
+    float = `<button type="button" class="btn primary sm" data-act="download" data-token="${esc(out.token)}">${icon("download")}下载</button>
+      <button type="button" class="btn sm" data-act="zoom-asset" data-token="${esc(out.token)}">${icon("expand")}看原尺寸</button>
+      <button type="button" class="btn sm" data-act="pick" data-token="${esc(out.token)}">${icon("refresh")}接着加工</button>`;
+  } else if (asset) {
+    mode = "input";
+    body = stageMediaHtml(asset, "当前输入");
+    float = `<span class="stage-cue">${icon("wand")}顶栏「加工序」排几道工序，再点「开始处理」</span>`;
+  } else {
+    body = emptyState(
+      "舞台还空着",
+      "先投喂一张素材：拖进窗口、点素材源里的方框选文件，或粘一条公网直链。",
+      state.railOpen ? "" : `<button type="button" class="btn accent sm" data-act="toggle-rail">${icon("chev-right")}展开素材源</button>`,
+      "frame",
+    );
+  }
+
+  const applied = result ? (result.applied || []).map((label) => `<span class="chip mono">${esc(label)}</span>`).join("") : "";
+  const notes = result
+    ? (result.notes || []).map((note) => `<div class="note">${icon("info")}<span>${esc(note)}</span></div>`).join("")
+    : "";
+  const cost = result && result.elapsed_ms !== undefined && result.elapsed_ms !== null
+    ? `<span class="badge ok">${esc(fmtMs(result.elapsed_ms))}</span>`
+    : "";
+
+  return `<section class="stage panel fill">
+    <div class="panel-head stage-head">
+      <div><span class="eyebrow">Output</span><h2>成品</h2></div>
+      <span class="stage-state" data-mode="${mode}">${esc(STAGE_STATE[mode])}</span>
+      <div class="head-actions">
+        ${cost}
+        ${canCompare
+          ? `<button type="button" class="btn ghost sm${compare ? " is-on" : ""}" data-act="stage-compare">${icon("copy")}${compare ? "只看成品" : "对比原图"}</button>`
+          : ""}
+        ${result ? `<button type="button" class="icon-btn" data-act="clear-result" title="清掉这次的成品，回到输入预览">${icon("close")}</button>` : ""}
+      </div>
+    </div>
+    <div class="stage-canvas" data-mode="${mode}">
+      ${body}
+      ${float ? `<div class="stage-float">${float}</div>` : ""}
+    </div>
+    ${applied || notes ? `<div class="stage-foot">${applied ? `<div class="chips tight">${applied}</div>` : ""}${notes}</div>` : ""}
+  </section>`;
+}
+
+/* ---- 流水线抽屉 --------------------------------------------------------- */
+
+function pipeDrawerHtml() {
+  const limits = state.meta.limits;
+  const steps = state.steps.length;
+  const list = steps
+    ? state.steps.map((step, index) => stepHtml(step, index)).join("")
+    : emptyState(
+        "流水线是空的",
+        "从顶栏「加工序」挑一道排进来，自上而下依次执行，最多 " + limits.max_chain + " 步。",
+        `<button type="button" class="btn accent sm" data-act="toggle-ops">${icon("wand")}打开操作库</button>`,
+        "layers",
+      );
+
+  return `<aside class="pipe-drawer" role="dialog" aria-label="流水线">
+    <div class="drawer-head">
+      <div><span class="eyebrow">Pipeline</span><h2>流水线</h2></div>
+      <div class="head-actions">
+        <span class="badge${steps ? " accent" : ""}">${steps} / ${limits.max_chain}</span>
+        ${steps ? `<button type="button" class="btn ghost sm" data-act="clear-steps">清空</button>` : ""}
+        <button type="button" class="icon-btn" data-act="toggle-pipe" title="收起（Esc）">${icon("close")}</button>
+      </div>
+    </div>
+    <div class="drawer-body"><div class="pipeline">${list}</div></div>
+  </aside>`;
+}
+
+/* ---- 装配 --------------------------------------------------------------- */
+
 RENDERERS.studio = () => {
   const asset = currentAsset();
-  const hasSteps = state.steps.length > 0;
-  const opsWeight = hasSteps ? 9 : 15;
-  const pipeWeight = hasSteps ? 12 : 6;
-  const limits = state.meta.limits;
-  const formats = state.meta.formats;
-  const formatOptions = ["", ...formats.animation, ...formats.static]
-    .map((f) => `<option value="${esc(f)}"${f === state.outputFormat ? " selected" : ""}>${f ? esc(f) : "跟随默认 (" + esc(state.meta.defaults.animation_output_format) + ")"}</option>`)
-    .join("");
+  const shell = ["studio"];
+  if (!state.railOpen) shell.push("rail-closed");
+  if (state.opsOpen) shell.push("ops-open");
+  if (state.pipeOpen) shell.push("pipe-open");
 
-  const pool = state.assets.length
-    ? `<div class="pool">${state.assets.map((a) => thumbHtml(a, { selected: a.token === state.selected })).join("")}</div>`
-    : emptyState("素材库空着", "拖一张图进来，或粘贴一条直链。");
-
-  const selectedInfo = asset
-    ? `<dl class="kv">
-        <dt>名称</dt><dd>${esc(asset.name || asset.token)}</dd>
-        <dt>规格</dt><dd>${esc(assetBadges(asset))}</dd>
-        <dt>标识</dt><dd><code>${esc(asset.token)}</code></dd>
-      </dl>
-      ${previewNote(asset)}
-      <div class="inline-actions">
-        <button type="button" class="btn ghost sm" data-act="zoom-asset" data-token="${esc(asset.token)}">${icon("expand")}放大看</button>
-        <button type="button" class="btn ghost sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载原文件</button>
-      </div>`
-    : `<p class="field-hint">点上面任意一张，把它设成当前输入。</p>`;
-
-  return `<div class="deck deck-studio">
-      <section class="col-input panel fill">
-        <div class="panel-head">
-          <div><span class="eyebrow">Input</span><h2>素材源</h2></div>
-          <div class="head-actions">
-            <span class="badge${state.assets.length ? " accent" : ""}">${state.assets.length} 项</span>
-            <a class="btn ghost sm" href="#/library">全部</a>
-            <button type="button" class="icon-btn danger" data-act="release-all" title="释放全部素材">${icon("trash")}</button>
-          </div>
-        </div>
-        <div class="panel-body dense">
-          <label class="dropzone slim" id="dropzone">
-            ${icon("upload", "lg")}
-            <span class="dz-text">
-              <strong>拖进来，或点这里挑文件</strong>
-              <small>GIF · APNG · WebP · PNG · JPEG · MP4 · 单个 ≤ ${fmtBytes(limits.max_input_bytes)}</small>
-            </span>
-            <input type="file" id="file-input" accept="image/*,video/mp4" multiple />
-          </label>
-          <div class="urlbar">
-            <input type="url" id="url-input" placeholder="粘贴公网直链 https://…" spellcheck="false" />
-            <button type="button" class="btn" data-act="fetch-url">${icon("link")}抓取</button>
-          </div>
-          ${pool}
-          ${selectedInfo}
-        </div>
-      </section>
-
-      <div class="col-pipe stack">
-        <section class="panel fill" style="flex:${opsWeight} 1 0">
-          <div class="panel-head">
-            <div><span class="eyebrow">Operations</span><h2>操作库</h2></div>
-            <div class="head-actions"><span class="badge">${pipelineOps().length} 个可串联</span></div>
-          </div>
-          <div class="panel-body">${opPickerHtml()}</div>
-        </section>
-
-        <section class="panel fill" style="flex:${pipeWeight} 1 0">
-          <div class="panel-head">
-            <div><span class="eyebrow">Pipeline</span><h2>流水线</h2></div>
-            <div class="head-actions">
-              <span class="badge${state.steps.length ? " accent" : ""}">${state.steps.length} / ${limits.max_chain}</span>
-              ${state.steps.length ? `<button type="button" class="btn ghost sm" data-act="clear-steps">清空</button>` : ""}
-            </div>
-          </div>
-          <div class="panel-body">
-            <div class="pipeline">
-              ${state.steps.length
-                ? state.steps.map((step, index) => stepHtml(step, index)).join("")
-                : `<div class="note">${icon("info")}<span>还没有步骤。上面点一个操作就会排进来，从上到下依次执行，最多 ${limits.max_chain} 步。</span></div>`}
-            </div>
-          </div>
-          <div class="panel-foot">
-            <span class="foot-label">输出</span>
-            <div class="select-wrap compact"><select id="output-format" title="输出格式">${formatOptions}</select></div>
-            <span class="spacer"></span>
-            <button type="button" class="btn primary" data-act="run" ${state.steps.length && asset ? "" : "disabled"}>${icon("play")}开始处理</button>
-          </div>
-        </section>
-      </div>
-
-      <div class="col-out stack">${resultPanelHtml()}</div>
-    </div>`;
+  return `<div class="${shell.join(" ")}">
+    ${studioBarHtml(asset)}
+    <div class="studio-body">
+      ${studioRailHtml(asset)}
+      ${stageHtml(asset)}
+      ${state.pipeOpen ? pipeDrawerHtml() : ""}
+      ${state.opsOpen ? `<div class="studio-scrim" data-act="close-overlays"></div>` : ""}
+    </div>
+  </div>`;
 };
+
+/** 关掉工作台上所有浮层。返回是否真的关掉了什么，方便 Esc 逐层退出。 */
+function closeStudioOverlays() {
+  const had = state.opsOpen || state.pipeOpen;
+  state.opsOpen = false;
+  state.pipeOpen = false;
+  if (had && state.view === "studio") render("studio");
+  return had;
+}
 
 /** 只重绘操作库的搜索区，避免整页重排把焦点和滚动位置抖掉。 */
 function repaintOpRegion({ focus = false } = {}) {
@@ -730,11 +882,15 @@ function repaintOpRegion({ focus = false } = {}) {
   if (!region) return;
   const before = $("#op-search");
   const caret = before ? before.selectionStart : null;
+  const picker = region.querySelector(".op-picker");
+  const scrolled = picker ? picker.scrollTop : 0;
   const wrap = document.createElement("div");
   wrap.innerHTML = opPickerHtml();
   const next = wrap.firstElementChild;
   if (!next) return;
   region.replaceWith(next);
+  const nextPicker = next.querySelector(".op-picker");
+  if (nextPicker) nextPicker.scrollTop = scrolled;
   wireOpSearch();
   if (!focus) return;
   const box = $("#op-search");
@@ -759,7 +915,24 @@ RENDERERS["studio:after"] = () => {
   wireOpSearch();
   const output = $("#output-format");
   if (output) output.addEventListener("change", () => { state.outputFormat = output.value; });
+  // 素材源栏收起时 #dropzone 不存在，wireDropzone 内部已容错。
   wireDropzone();
+
+  const picker = $(".op-picker");
+  if (picker && pendingOpScroll !== null) picker.scrollTop = pendingOpScroll;
+  pendingOpScroll = null;
+
+  if (state.opsJustOpened) {
+    state.opsJustOpened = false;
+    const search = $("#op-search");
+    if (search) search.focus();
+  }
+  if (state.pipeJustGrew) {
+    state.pipeJustGrew = false;
+    const steps = $$(".pipe-drawer .step");
+    const last = steps[steps.length - 1];
+    if (last) last.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
 };
 
 /* ==========================================================================
@@ -1373,10 +1546,12 @@ function addStep(opKey) {
     return;
   }
   state.steps.push({ id: nextId(), op: opKey, params: defaultParams(op) });
+  // 连点加工序是常态：操作库保持打开，只把滚动位置带过去；抽屉自动弹出让人看见队列。
+  const picker = $(".op-picker");
+  pendingOpScroll = picker ? picker.scrollTop : null;
+  state.pipeOpen = true;
+  state.pipeJustGrew = true;
   render("studio");
-  const steps = $$(".step");
-  const last = steps[steps.length - 1];
-  if (last) last.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 function moveStep(stepId, delta) {
@@ -1390,7 +1565,7 @@ function moveStep(stepId, delta) {
 
 async function runPipeline(button) {
   if (!state.selected) {
-    toast("先在左边点一个素材当输入", "warn");
+    toast("先在素材源里点一张图当输入", "warn");
     return;
   }
   if (!state.steps.length) {
@@ -1414,6 +1589,10 @@ async function runPipeline(button) {
       }
       toast(payload.kind === "text" ? "已生成文本结果" : "处理完成", "ok");
       paintTabs();
+      // 出片了就把浮层全收起来，让成品独占舞台。
+      state.opsOpen = false;
+      state.pipeOpen = false;
+      state.stageCompare = false;
       render("studio");
     } catch (error) {
       toast("处理失败：" + errText(error), "err", 6500);
@@ -1870,6 +2049,32 @@ function onViewClick(event) {
       state.composePicks = [];
       render("batch");
       break;
+    case "toggle-ops":
+      state.opsOpen = !state.opsOpen;
+      if (state.opsOpen) state.opsJustOpened = true;
+      render("studio");
+      break;
+    case "toggle-pipe":
+      state.pipeOpen = !state.pipeOpen;
+      render("studio");
+      break;
+    case "toggle-rail":
+      state.railOpen = !state.railOpen;
+      render("studio");
+      saveState();
+      break;
+    case "close-overlays":
+      closeStudioOverlays();
+      break;
+    case "stage-compare":
+      state.stageCompare = !state.stageCompare;
+      render("studio");
+      break;
+    case "clear-result":
+      state.result = null;
+      state.stageCompare = false;
+      render("studio");
+      break;
     case "op-cat":
       state.opCat = trigger.dataset.cat || "all";
       repaintOpRegion();
@@ -2026,7 +2231,11 @@ function wireEvents() {
     if (event.key === "Escape") {
       closeThemeMenu();
       const box = $(".lightbox");
-      if (box) box.remove();
+      if (box) {
+        box.remove();
+        return;
+      }
+      closeStudioOverlays();
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && state.view === "studio") {
@@ -2099,6 +2308,10 @@ async function boot() {
     if (prefs && typeof prefs.theme === "string" && typeof prefs.view === "string") {
       seedSavedPrefs(prefs);
     }
+    // 这两个偏好以前只进了"已保存"签名却从没赋回 state：紧凑模式一刷新就没了，
+    // 更糟的是签名不一致会立刻把 false 写回 KV，把用户的选择擦掉（#43）。
+    if (prefs && prefs.dense !== undefined) state.dense = !!prefs.dense;
+    if (prefs && prefs.rail !== undefined) state.railOpen = !!prefs.rail;
     const defaults = state.meta.defaults || {};
     const wanted = (prefs && prefs.theme) || defaults.webui_theme || state.theme;
     if (state.themes.some((t) => t.key === wanted)) state.theme = wanted;
