@@ -378,25 +378,197 @@ def _circle(image: Image.Image, params: Params) -> Image.Image:
     return result
 
 
+# 抠白判据。纯白背景的特征是「三通道都高」且「几乎没有色偏」，缺一不可。
+# 旧实现拿 max(R,G,B) 当白度，于是任何一个通道饱和到 255 的浅色都会被当成背景
+# 抹掉：粉紫 (255,201,255)、淡蓝紫 (207,210,255) 全部 alpha=0，动漫立绘整张淡
+# 化成线稿（实测一张白底立绘抠完只剩 4.7% 像素是不透明的）。现在改用
+# min(R,G,B) 当白度，再按色度 chroma = max-min 反向惩罚，只要带彩色就保留。
+_DEWHITE_CHROMA_WEIGHT = 2.0
+# 判「能否从画布边缘走到这里」时把白的标准放宽一档，免得抗锯齿灰边把漫水填充堵死。
+_DEWHITE_REACH_SLACK = 26.0
+# 行分段数量的保险丝：噪点图可能把段数炸开，这时放弃连通性限制退回全图抠白。
+_DEWHITE_SEGMENT_BUDGET = 400_000
+
+
+def _numpy() -> Any:
+    """Return numpy when available; it ships with imageio but stays optional here."""
+
+    try:
+        import numpy
+    except ImportError:  # pragma: no cover - numpy ships with imageio
+        return None
+    return numpy
+
+
+def _flag(value: Any, default: bool) -> bool:
+    """Read a checkbox-ish parameter that may arrive as a JSON bool or as text."""
+
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"0", "false", "no", "off", "否", "关", "不"}:
+            return False
+        if text in {"1", "true", "yes", "on", "是", "开", "要"}:
+            return True
+        return default
+    return bool(value)
+
+
+def _dewhite_thresholds(tolerance: int) -> tuple[float, float]:
+    """Map the 0~90 tolerance onto (cut, band) of the whiteness ramp.
+
+    Whiteness at or above 「cut」 becomes fully transparent, 「cut - band」 and below
+    stays fully opaque, and the span in between is a soft edge. tolerance=0 keeps
+    the cut at 255 so that only literal (255, 255, 255) disappears.
+    """
+
+    cut = 255.0 - tolerance * 105.0 / 100.0
+    band = 10.0 + tolerance * 0.55
+    return cut, band
+
+
+def _row_segments(mask: Any, numpy: Any) -> list[list[tuple[int, int]]] | None:
+    """Split each row of a boolean mask into [start, end) runs of True."""
+
+    height, width = mask.shape
+    padded = numpy.zeros((height, width + 2), dtype=numpy.int8)
+    padded[:, 1:-1] = mask
+    edges = numpy.diff(padded, axis=1)
+    total = 0
+    rows: list[list[tuple[int, int]]] = []
+    for y in range(height):
+        row = edges[y]
+        starts = numpy.flatnonzero(row > 0)
+        ends = numpy.flatnonzero(row < 0)
+        total += len(starts)
+        if total > _DEWHITE_SEGMENT_BUDGET:
+            return None
+        rows.append([(int(a), int(b)) for a, b in zip(starts, ends, strict=True)])
+    return rows
+
+
+def _border_reachable(mask: Any, numpy: Any) -> Any:
+    """4-connected flood fill of 「mask」 seeded from every canvas border pixel.
+
+    Working on row runs instead of pixels is what makes this affordable: a flat
+    background has a handful of runs per row, so the Python-level walk touches
+    thousands of runs rather than millions of pixels.
+    """
+
+    height, width = mask.shape
+    segments = _row_segments(mask, numpy)
+    if segments is None:
+        return numpy.ones((height, width), dtype=bool)
+
+    reach = numpy.zeros((height, width), dtype=bool)
+    seen: set[tuple[int, int]] = set()
+    stack: list[tuple[int, int]] = []
+
+    def _seed(y: int, index: int) -> None:
+        key = (y, index)
+        if key not in seen:
+            seen.add(key)
+            stack.append(key)
+
+    for edge_row in {0, height - 1}:
+        for index in range(len(segments[edge_row])):
+            _seed(edge_row, index)
+    for y in range(height):
+        for index, (start, end) in enumerate(segments[y]):
+            if start == 0 or end >= width:
+                _seed(y, index)
+
+    while stack:
+        y, index = stack.pop()
+        start, end = segments[y][index]
+        reach[y, start:end] = True
+        for neighbour in (y - 1, y + 1):
+            if not 0 <= neighbour < height:
+                continue
+            # Runs are sorted, so stop as soon as they start past this one.
+            for other, (a, b) in enumerate(segments[neighbour]):
+                if a >= end:
+                    break
+                if start < b:
+                    _seed(neighbour, other)
+    return reach
+
+
+def _dewhite_ramp(cut: float, band: float) -> list[int]:
+    """Lookup table turning a 0~255 whiteness value into the alpha we keep."""
+
+    scale = 255.0 / max(1.0, band)
+    return [max(0, min(255, round((cut - value) * scale))) for value in range(256)]
+
+
+def _dewhite_without_numpy(rgba: Image.Image, cut: float, band: float) -> Image.Image:
+    """Pure-PIL fallback: same whiteness formula, no connectivity and no despill."""
+
+    red, green, blue = rgba.convert("RGB").split()
+    low = ImageChops.darker(ImageChops.darker(red, green), blue)
+    high = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    chroma = ImageChops.subtract(high, low)
+    # whiteness = low - chroma * 2, clamped at 0 by ImageChops (which is fine:
+    # anything that lands below zero is decisively not background white).
+    whiteness = ImageChops.subtract(ImageChops.subtract(low, chroma), chroma)
+    mask = whiteness.point(_dewhite_ramp(cut, band))
+    result = rgba.copy()
+    result.putalpha(ImageChops.multiply(rgba.getchannel("A"), mask))
+    return result
+
+
 def _dewhite(image: Image.Image, params: Params) -> Image.Image:
     rgba = _as_rgba(image)
     tolerance = _clamp_int(params.get("tolerance"), 24, 0, 90)
-    red, green, blue = rgba.convert("RGB").split()
-    brightest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-    high = 255
-    low = max(0, 255 - round(tolerance * 255 / 100) - 8)
-    span = max(1, high - low)
+    scope = str(params.get("scope") or "edge").strip().lower()
+    if scope not in {"edge", "all"}:
+        scope = "edge"
+    feather = _clamp_int(params.get("feather"), 1, 0, 6)
+    despill = _flag(params.get("despill"), True)
+    cut, band = _dewhite_thresholds(tolerance)
 
-    def _falloff(value: int) -> int:
-        if value >= high:
-            return 0
-        if value <= low:
-            return 255
-        return max(0, min(255, round(255 * (high - value) / span)))
+    numpy = _numpy()
+    if numpy is None:
+        return _dewhite_without_numpy(rgba, cut, band)
 
-    mask = brightest.point([_falloff(value) for value in range(256)])
-    result = rgba.copy()
-    result.putalpha(ImageChops.multiply(rgba.getchannel("A"), mask))
+    pixels = numpy.asarray(rgba, dtype=numpy.int16)
+    red = pixels[..., 0]
+    green = pixels[..., 1]
+    blue = pixels[..., 2]
+    low = numpy.minimum(numpy.minimum(red, green), blue).astype(numpy.float32)
+    high = numpy.maximum(numpy.maximum(red, green), blue).astype(numpy.float32)
+    whiteness = low - (high - low) * _DEWHITE_CHROMA_WEIGHT
+
+    keep = numpy.clip((cut - whiteness) * (255.0 / max(1.0, band)), 0.0, 255.0)
+    if scope == "edge":
+        # Only background that the canvas border can actually reach may go away,
+        # so white socks, white hair and eye whites keep their pixels.
+        candidate = whiteness >= (cut - band - _DEWHITE_REACH_SLACK)
+        keep = numpy.where(_border_reachable(candidate, numpy), keep, 255.0)
+    alpha = numpy.minimum(pixels[..., 3].astype(numpy.float32), keep)
+
+    channels = pixels[..., :3].astype(numpy.float32)
+    if despill:
+        # Half-transparent edge pixels are the subject mixed with white paper.
+        # Undo that mix so the cut-out keeps its colour instead of a pale halo.
+        soft = (alpha > 8.0) & (alpha < 250.0)
+        if bool(soft.any()):
+            coverage = (alpha[soft] / 255.0)[:, None]
+            recovered = (channels[soft] - 255.0 * (1.0 - coverage)) / coverage
+            channels[soft] = numpy.clip(recovered, 0.0, 255.0)
+
+    output = numpy.empty(pixels.shape, dtype=numpy.uint8)
+    output[..., :3] = numpy.rint(channels).astype(numpy.uint8)
+    output[..., 3] = numpy.rint(alpha).astype(numpy.uint8)
+    result = Image.fromarray(output, "RGBA")
+    if feather:
+        # A hair of blur on alpha only, which eats JPEG speckle along the cut.
+        result.putalpha(
+            result.getchannel("A").filter(ImageFilter.GaussianBlur(feather * 0.5))
+        )
     return result
 
 

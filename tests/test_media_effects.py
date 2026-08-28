@@ -356,5 +356,89 @@ class CollageTests(unittest.TestCase):
             collage_images([], self.options, 1, 1)
 
 
+class DewhiteTests(unittest.TestCase):
+    """抠白必须只吃背景白，不能顺手把浅色主体一起抹掉。"""
+
+    def setUp(self) -> None:
+        self.options = MediaOptions()
+
+    @staticmethod
+    def _card() -> bytes:
+        """White paper, a pastel subject in the middle, and a white hole inside it.
+
+        The pastel patches are exactly the colours that used to vanish: every one of
+        them saturates at least one channel, so a max(R, G, B) whiteness test called
+        them background.
+        """
+
+        image = Image.new("RGB", (64, 64), (255, 255, 255))
+        image.paste((207, 210, 255), (12, 12, 52, 52))  # pale lavender body
+        image.paste((255, 201, 255), (12, 12, 52, 24))  # pale pink top band
+        image.paste((255, 255, 255), (28, 30, 38, 42))  # white sock inside the body
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def _alpha(self, data: bytes) -> Image.Image:
+        with open_bytes(data) as image:
+            return image.convert("RGBA").getchannel("A").copy()
+
+    def test_background_white_goes_transparent(self) -> None:
+        alpha = self._alpha(
+            apply_frame_effect(self._card(), "dewhite", {}, self.options)[0]
+        )
+        for corner in ((0, 0), (63, 0), (0, 63), (63, 63)):
+            self.assertEqual(alpha.getpixel(corner), 0, corner)
+
+    def test_pastel_subject_survives(self) -> None:
+        alpha = self._alpha(
+            apply_frame_effect(self._card(), "dewhite", {}, self.options)[0]
+        )
+        for point in ((32, 18), (16, 32), (16, 48), (48, 48)):
+            self.assertEqual(alpha.getpixel(point), 255, point)
+
+    def test_enclosed_white_is_kept_by_default(self) -> None:
+        alpha = self._alpha(
+            apply_frame_effect(self._card(), "dewhite", {}, self.options)[0]
+        )
+        self.assertEqual(alpha.getpixel((33, 36)), 255)
+
+    def test_scope_all_also_removes_enclosed_white(self) -> None:
+        alpha = self._alpha(
+            apply_frame_effect(self._card(), "dewhite", {"scope": "all"}, self.options)[0]
+        )
+        self.assertEqual(alpha.getpixel((33, 36)), 0)
+        self.assertEqual(alpha.getpixel((16, 48)), 255)
+
+    def test_zero_tolerance_only_touches_pure_white(self) -> None:
+        image = Image.new("RGB", (32, 32), (255, 255, 255))
+        image.paste((236, 236, 236), (0, 0, 32, 8))  # light-grey top strip
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        alpha = self._alpha(
+            apply_frame_effect(
+                buffer.getvalue(), "dewhite", {"tolerance": 0, "feather": 0}, self.options
+            )[0]
+        )
+        self.assertEqual(alpha.getpixel((16, 4)), 255)
+        self.assertEqual(alpha.getpixel((16, 24)), 0)
+
+    def test_higher_tolerance_removes_off_white(self) -> None:
+        image = Image.new("RGB", (32, 32), (243, 240, 236))  # warm-grey paper
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        alpha = self._alpha(
+            apply_frame_effect(
+                buffer.getvalue(), "dewhite", {"tolerance": 60}, self.options
+            )[0]
+        )
+        self.assertEqual(alpha.getpixel((16, 16)), 0)
+
+    def test_animation_keeps_every_frame(self) -> None:
+        data, _message = apply_frame_effect(gif_bytes(5), "dewhite", {}, self.options)
+        with open_bytes(data) as image:
+            self.assertGreater(getattr(image, "n_frames", 1), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

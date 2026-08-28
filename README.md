@@ -8,7 +8,7 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4`
 
-![version](https://img.shields.io/badge/version-v3.1.1-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.1.2-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
@@ -198,7 +198,7 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 | `描边` | `描边 [粗细] [颜色]` | 给画面加一圈纯色边框 | 加边框、画框 |
 | `圆角` | `圆角 [半径]` | 把四角磨圆并透明化 | — |
 | `裁圆` | `裁圆` | 裁成正圆头像，边缘透明 | 圆形、圆形裁剪 |
-| `抠白` | `抠白 [容差]` | 把接近白色的背景变透明 | 去白底、白底透明 |
+| `抠白` | `抠白 [容差] [全图]` | 把白底背景抠成透明，保留浅色主体 | 去白底、白底透明 |
 
 #### ✎ 文字与字符 — 加字、水印与 ASCII 字符画
 
@@ -401,8 +401,23 @@ char_art.py          ASCII 字符画（图片与文本两种输出）
 cards/               速查卡渲染（themes / template / raster）
 webapi.py            WebUI 后端（15 条路由、51 个操作、内存素材库）
 pages/toolbox/       WebUI 前端（原生 JS，7 个视图）
-tests/               9 个测试模块、308 项测试
+tests/               9 个测试模块、315 项测试
 ```
+
+## v3.1.2 有什么变化
+
+`抠白` 修好了 —— 之前它会把整个角色一起抹掉。
+
+- **根因是"白度"算错了**：旧实现拿 `max(R, G, B)` 判断像素有多白，可动漫立绘的浅色区域几乎必然有一个通道饱和到 255，
+  于是粉紫裙 `(255,201,255)`、淡蓝紫头发 `(207,210,255)` 全被当成背景抠成全透明。一张白底立绘抠完只剩 4.7% 像素不透明，
+  肉眼看就是整张淡成半透明线稿。现在白度改用 `min(R, G, B)` 并按色度反向惩罚，浅色主体不再被误判。
+- **默认只抠外围**：从画布四边做连通性判断，只有能连到画布边缘的白色才算背景，白袜 / 白发 / 眼白这类主体内部的白色不会被打洞。
+  需要连内部一起抠时加"全图"：`抠白 30 全图`。
+- **去掉白色光晕**：半透明的抗锯齿边缘会反解白底混合，不再留一圈发白的描边。
+- **实测数据**：两张真实立绘的不透明像素占比 4.7% → 34.6%、10.5% → 64.4%，被误抠的彩色像素 389 / 616 → 0，
+  四角背景仍然透明干净；832×834 单帧耗时约 68 ms。
+- **参数扩到 4 个**：容差 0~90、范围（只抠外围 / 全图抠白）、去白边、边缘羽化 0~6，WebUI 工作台里可直接调。
+- **素材卡动作行不再被裁**：178px 的窄卡也排得开了——两列等宽栅格 +「逐帧编辑」独占一行，「移除」退到缩略图角标。
 
 ## v3.1.1 有什么变化
 

@@ -771,10 +771,13 @@ function libraryCard(asset) {
     ? `<img src="${esc(asset.preview)}" alt="${esc(asset.name || asset.token)}" loading="lazy" />`
     : icon("library", "xl");
   const origin = ORIGIN_LABEL[asset.origin] || asset.origin || "";
+  // 卡片最窄只有 ~178px：四个按钮挤一行必然被裁，所以动作行改成等宽两列栅格，
+  // 「逐帧编辑」独占一整行，破坏性的「移除」退到缩略图左上角角标。
   const timeline = asset.animated && asset.format !== "MP4"
-    ? `<button type="button" class="btn ghost sm" data-act="open-timeline" data-token="${esc(asset.token)}">${icon("timeline")}帧</button>`
+    ? `<button type="button" class="btn sm wide" data-act="open-timeline" data-token="${esc(asset.token)}" title="在帧轴里逐帧删帧、改时长">${icon("timeline")}逐帧编辑</button>`
     : "";
   return `<div class="thumb${asset.token === state.selected ? " is-selected" : ""}">
+    <button type="button" class="thumb-remove" data-act="release-one" data-token="${esc(asset.token)}" title="从会话里释放这份素材" aria-label="移除素材">${icon("close", "sm")}</button>
     <span class="thumb-frame checker" data-act="pick" data-token="${esc(asset.token)}" title="设为当前输入">
       ${preview}
       <span class="thumb-tag">${esc(asset.format)}${asset.animated ? " · " + asset.frames + "f" : ""}</span>
@@ -784,11 +787,9 @@ function libraryCard(asset) {
       <span>${esc((asset.width || "?") + "×" + (asset.height || "?"))} · ${esc(fmtBytes(asset.size))}${origin ? " · " + esc(origin) : ""}</span>
     </span>
     <span class="asset-actions">
-      <button type="button" class="btn sm" data-act="zoom-asset" data-token="${esc(asset.token)}">${icon("expand")}看图</button>
-      <button type="button" class="btn sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载</button>
+      <button type="button" class="btn sm" data-act="zoom-asset" data-token="${esc(asset.token)}" title="放大查看，动图会继续播放">${icon("expand")}看图</button>
+      <button type="button" class="btn sm" data-act="download" data-token="${esc(asset.token)}" title="下载原始文件">${icon("download")}下载</button>
       ${timeline}
-      <span class="spacer"></span>
-      <button type="button" class="icon-btn" data-act="release-one" data-token="${esc(asset.token)}" title="释放">${icon("trash")}</button>
     </span>
   </div>`;
 }

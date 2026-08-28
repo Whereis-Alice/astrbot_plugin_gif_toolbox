@@ -218,6 +218,10 @@ _ANCHOR_CHOICES = _choice(
     ("bottom_left", "左下"),
     ("bottom_right", "右下"),
 )
+_DEWHITE_SCOPE_CHOICES = _choice(
+    ("edge", "只抠外围"),
+    ("all", "全图抠白"),
+)
 _RAMP_CHOICES = _choice(
     ("standard", "标准"),
     ("dense", "精细"),
@@ -483,8 +487,20 @@ OPS: tuple[OpSpec, ...] = (
         "dewhite",
         "抠白",
         "filter",
-        "把接近白色的背景变透明",
-        params=(ParamSpec("tolerance", "容差", "int", 24, 0, 90, 1),),
+        "把白底背景抠成透明，保留浅色主体",
+        params=(
+            ParamSpec(
+                "tolerance", "容差", "int", 24, 0, 90, 1,
+                hint="越大越激进；白底发灰或偏色时往上加",
+            ),
+            ParamSpec(
+                "scope", "范围", "choice", "edge",
+                choices=_DEWHITE_SCOPE_CHOICES,
+                hint="只抠外围＝白袜白发等主体内部的白色不会被打洞",
+            ),
+            ParamSpec("despill", "去白边", "bool", True),
+            ParamSpec("feather", "边缘羽化", "int", 1, 0, 6, 1),
+        ),
     ),
     # -- text ----------------------------------------------------------------
     OpSpec(

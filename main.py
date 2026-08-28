@@ -76,7 +76,7 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.1.1"
+PLUGIN_VERSION = "v3.1.2"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
@@ -905,11 +905,16 @@ class GifToolboxPlugin(Star):
 
     @filter.command("抠白", alias={"去白底", "白底透明"}, priority=10)
     async def cmd_dewhite(self, event: AstrMessageEvent) -> AsyncIterator[Any]:
-        """抠白 [容差] — 把接近白色的像素变透明，容差 0~90。"""
+        """抠白 [容差] [全图] — 抠掉白底，容差 0~90，默认只动外围背景。"""
 
-        tolerance = parse_bounded_int(self._args(event), 24, 0, 90)
+        args = self._args(event)
+        tolerance = parse_bounded_int(args, 24, 0, 90)
+        scope = "all" if any(word in args for word in ("全图", "整张", "全部", "all")) else "edge"
         async for item in self._effect_command(
-            event, "dewhite", {"tolerance": tolerance}, busy="✦ 正在抠掉白底…"
+            event,
+            "dewhite",
+            {"tolerance": tolerance, "scope": scope},
+            busy="✦ 正在抠掉白底…",
         ):
             yield item
 
