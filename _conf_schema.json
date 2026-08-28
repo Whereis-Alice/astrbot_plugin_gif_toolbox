@@ -222,5 +222,63 @@
     "type": "int",
     "hint": "超时未使用的素材会被自动清理。",
     "default": 3600
+  },
+  "ffmpeg_enabled": {
+    "description": "启用 ffmpeg 加速",
+    "type": "bool",
+    "hint": "用 imageio 自带的 ffmpeg 走子进程处理，峰值内存不算在 Bot 进程上；关闭后相关指令回落 Pillow 实现。",
+    "default": true
+  },
+  "ffmpeg_max_concurrency": {
+    "description": "ffmpeg 同时运行上限",
+    "type": "int",
+    "hint": "每个子进程内存很省但吃满 CPU，机器核心少就调小。",
+    "default": 2
+  },
+  "ffmpeg_timeout_seconds": {
+    "description": "单次 ffmpeg 超时（秒）",
+    "type": "int",
+    "hint": "超时会强制结束子进程并回报错误，长视频可适当放宽。",
+    "default": 120
+  },
+  "palette_default_dither": {
+    "description": "调色板默认抖动",
+    "type": "string",
+    "hint": "有序网点最快且体积最小，细腻扩散画质最好但慢很多。",
+    "default": "bayer",
+    "options": [
+      "bayer",
+      "sierra2_4a",
+      "floyd_steinberg",
+      "atkinson",
+      "none"
+    ],
+    "labels": [
+      "有序网点（快 · 体积小）",
+      "细腻扩散（慢 · 画质最好）",
+      "经典扩散（均衡）",
+      "复古颗粒（噪点风）",
+      "硬边不抖（硬色块）"
+    ]
+  },
+  "video_clip_max_seconds": {
+    "description": "视频剪辑最长时长（秒）",
+    "type": "float",
+    "hint": "防止一条指令把整部片子转完，超出的部分会被截断。",
+    "default": 15
+  },
+  "video_clip_format": {
+    "description": "视频剪辑输出容器",
+    "type": "string",
+    "hint": "MP4 兼容性最好，WebM 同画质更小但编码更慢。",
+    "default": "mp4",
+    "options": [
+      "mp4",
+      "webm"
+    ],
+    "labels": [
+      "MP4 / H.264",
+      "WebM / VP9"
+    ]
   }
 }

@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .ffmpeg_ops import DITHER_MODES, PALETTE_SCOPES, VIDEO_CONTAINERS
 from .media_ops import MediaOperationError
 
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
@@ -352,6 +353,84 @@ def parse_video_options(
     if end is not None and end <= start:
         raise MediaOperationError("视频时间范围无效，结束时间必须大于开始时间")
     return start, end, fps, scale
+
+
+#: Tokens that ask the clip command to drop the audio track.
+MUTE_TOKENS: tuple[str, ...] = ("静音", "无声", "去音", "去声", "mute", "noaudio")
+
+
+def parse_palette_options(
+    text: str, default_dither: str
+) -> tuple[str, int | None, str]:
+    """Parse 「细腻 128色 全图」 into (dither, colors, scope) for the palette command.
+
+    Colours may be written as 「128色」 or bare; a bare number is read as the colour
+    count because that is the only number the command takes.
+    """
+
+    lowered = clean(text).lower()
+    dither = DITHER_MODES.get(str(default_dither).strip().lower(), "bayer")
+    # Matched keywords are cut out of the text so digits inside a mode name
+    # (sierra2_4a) can never be mistaken for the colour count.
+    for alias in sorted(DITHER_MODES, key=len, reverse=True):
+        if alias in lowered:
+            dither = DITHER_MODES[alias]
+            lowered = lowered.replace(alias, " ")
+            break
+    scope = "diff"
+    for alias in sorted(PALETTE_SCOPES, key=len, reverse=True):
+        if alias in lowered:
+            scope = PALETTE_SCOPES[alias]
+            lowered = lowered.replace(alias, " ")
+            break
+    colors: int | None = None
+    tagged = re.search(r"(\d{1,3})\s*(?:色|colors?)", lowered)
+    bare = tagged or re.search(r"(?<![\d.])(\d{1,3})(?![\d.])", lowered)
+    if bare:
+        colors = int(bare.group(1))
+        if colors < 8 or colors > 256:
+            raise MediaOperationError("色数要写在 8 - 256 之间")
+    return dither, colors, scope
+
+
+def parse_video_container(text: str, default: str) -> tuple[str, str]:
+    """Pull an mp4/webm token out of the text, returning (container, leftover).
+
+    The token is removed from the leftover so a later fps lookup can never read
+    the ``4`` inside ``mp4`` as a frame rate.
+    """
+
+    body = clean(text)
+    container = str(default).strip().lower()
+    if container not in VIDEO_CONTAINERS:
+        container = "mp4"
+    lowered = body.lower()
+    for name in VIDEO_CONTAINERS:
+        index = lowered.find(name)
+        if index >= 0:
+            container = name
+            body = body[:index] + " " + body[index + len(name) :]
+            break
+    return container, body.strip()
+
+
+def parse_clip_options(
+    text: str, default_scale: float
+) -> tuple[float, float | None, float, bool]:
+    """Parse 「2-8秒 缩放0.8 静音」 into video clip options.
+
+    The time range and scale grammar is shared with 「视频转动图」 so the two commands
+    never drift apart; only the mute switch is extra.
+    """
+
+    start, end, _fps, scale = parse_video_options(text, 12, default_scale)
+    lowered = clean(text).lower()
+    if end is None:
+        span = re.search(r"(\d+(?:\.\d+)?)\s*(?:秒|s\b|sec)", lowered)
+        if span and float(span.group(1)) > start:
+            end = float(span.group(1))
+    mute = any(token in lowered for token in MUTE_TOKENS)
+    return start, end, scale, mute
 
 
 def parse_color(text: str, default: tuple[int, int, int, int]) -> tuple[int, int, int, int]:

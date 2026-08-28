@@ -23,6 +23,7 @@ from typing import Any
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
+from . import ffmpeg_ops
 from .fonts import load_font
 from .media_ops import (
     MediaOperationError,
@@ -1442,8 +1443,26 @@ def animation_to_video(
     options: MediaOptions,
     *,
     fps: int | None = None,
+    container: str = "mp4",
+    prefer_subprocess: bool = True,
 ) -> tuple[bytes, str]:
-    """Re-encode an animation as H.264 MP4, which most chat clients preview inline."""
+    """Re-encode an animation as video, which most chat clients preview inline.
+
+    Two engines sit behind this one call:
+
+    * ffmpeg out-of-process (default when the binary is there).  It streams frames,
+      so peak memory tracks resolution rather than frame count, and the cost lands
+      in a child process instead of the bot heap.  It is also the only path that
+      can emit WebM.
+    * The in-process imageio writer, kept as a fallback so the command still works
+      when ffmpeg is missing or has been switched off in the config.
+    """
+
+    wanted = str(container).strip().lower() or "mp4"
+    if prefer_subprocess and ffmpeg_ops.available():
+        return ffmpeg_ops.animation_to_video(data, options, fps=fps, container=wanted)
+    if wanted != "mp4":
+        raise MediaOperationError("WebM 需要 ffmpeg 加速，请先在配置里打开或安装 imageio[ffmpeg]")
 
     if imageio is None:
         raise MediaOperationError("缺少 imageio[ffmpeg]，无法导出视频")
@@ -1493,7 +1512,7 @@ def animation_to_video(
     if len(payload) > options.max_output_bytes * 4:
         raise MediaOperationError("导出的视频过大，请先给动图瘦身")
     return payload, (
-        f"✅ 动图转视频完成（{len(frames)} 帧，{width}x{height}@{target_fps}fps，"
+        f"✅ 动图转视频完成（{len(frames)} 帧 · {width}x{height}@{target_fps}fps · MP4，"
         f"{_format_file_size(len(payload))}）"
     )
 

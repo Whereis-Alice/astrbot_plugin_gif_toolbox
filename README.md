@@ -4,15 +4,15 @@
 
 # 爱丽丝的 GIF 工具箱
 
-**AstrBot 的一站式图片 / 动图工作台 —— 52 条聊天指令 + Dashboard 可视化工具箱**
+**AstrBot 的一站式图片 / 动图工作台 —— 54 条聊天指令 + Dashboard 可视化工具箱**
 
-`GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4`
+`GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4` · `WebM`
 
-![version](https://img.shields.io/badge/version-v3.1.5-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.2.0-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
-![tests](https://img.shields.io/badge/tests-319%20passed-3ec78a?style=flat-square)
+![tests](https://img.shields.io/badge/tests-388%20passed-3ec78a?style=flat-square)
 
 </div>
 
@@ -32,11 +32,12 @@
 
 | | |
 | --- | --- |
-| **52 条中文指令** | 7 个分类、139 个触发词，全部支持别名与 @人取头像 |
+| **54 条中文指令** | 7 个分类、149 个触发词，全部支持别名与 @人取头像 |
 | **29 种滤镜** | 逐帧应用到动图，透明通道全程保留 |
 | **可视化工具箱** | Dashboard 内置满屏工作台，8 个顶栏页签，最多 12 步处理链 |
 | **6 套设计主题** | 速查卡与 WebUI 共用同一套设计令牌，深浅色齐备 |
-| **全格式互转** | 动图 ↔ 静图 ↔ 精灵图 ↔ MP4 双向打通 |
+| **全格式互转** | 动图 ↔ 静图 ↔ 精灵图 ↔ MP4 / WebM 双向打通 |
+| **ffmpeg 加速层** | 调色板、转视频、视频剪辑走子进程，峰值内存不进 Bot 堆（实测 713 MB → 50 MB） |
 | **安全默认值** | 内置 SSRF 防护、体积/帧数/超时三重限额 |
 | **双语界面** | 内置 `zh-CN` / `en-US` 语言包，跟随 Dashboard 语言 |
 
@@ -60,7 +61,7 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 
 装好后重启或热重载插件，发送 `工具箱` 验证。
 
-> **视频转动图 / 动图转视频** 需要可用的 ffmpeg。`requirements.txt` 里的 `imageio[ffmpeg]` 会自带一份，若容器内已有系统 ffmpeg 会优先使用。
+> **视频转动图 / 动图转视频 / 视频剪辑 / 调色板** 需要可用的 ffmpeg。`requirements.txt` 里的 `imageio[ffmpeg]` 会自带一份（约 84 MB，装依赖时就已经下好了，插件不额外增加磁盘占用），若容器内已有系统 ffmpeg 会优先使用。没有 ffmpeg 时这些指令会自动回落到内存路径或给出明确提示，其余 50 条指令完全不受影响。
 
 ## 快速开始
 
@@ -120,17 +121,18 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 - **面板结构统一**为 `头 / 体 / 脚`：标题与计数在头，操作按钮在脚，只有中间的体会滚动。页面本身永远不出现全局滚动条。
 - **响应式**两档断点：≤1180px 三列折成两列两行，≤900px 折成单列。1366×768 与 1040 宽均无裁切、无大片留白。
 
-### 七个视图
+### 八个视图
 
 | 视图 | 能做什么 |
 | --- | --- |
-| **工作台** `studio` | 三列布局：左「素材源」拖拽/选择/粘贴 URL 导入 + 素材池；中「操作库 + 流水线」搜索 47 个可串联操作、串成最多 12 步；右「成品」实时预览与下载。流水线为空时纵向空间自动让给操作库，排入步骤后再收回。`Ctrl` / `Cmd` + `Enter` 直接执行 |
+| **工作台** `studio` | 三列布局：左「素材源」拖拽/选择/粘贴 URL 导入 + 素材池；中「操作库 + 流水线」搜索 48 个可串联操作、串成最多 12 步；右「成品」实时预览与下载。流水线为空时纵向空间自动让给操作库，排入步骤后再收回。`Ctrl` / `Cmd` + `Enter` 直接执行 |
 | **素材库** `library` | 所有中间产物的缩略图墙，标注格式、尺寸、帧数、体积与来源；一键下载、复用或释放 |
 | **帧时间轴** `timeline` | 逐帧勾选保留哪些帧，单独或批量改帧时长，做精细的节奏控制 |
-| **拆分 · 合成** `batch` | 把一份素材分解成多份（拆帧 / 网格切图），或把多份合成一份（多图合动图 / 拼图） |
+| **拆图** `split` | 把一份素材分解成多份：动图拆帧或长图按网格切格。主区是碎片网格，可一键整批「送去合成」 |
+| **合成** `compose` | 把多份素材并成一份：多图合动图 / 拼图 / 九宫格。主区是大成品预览 + 底部可拖序的顺序条 |
 | **速查卡** `cards` | 6 套主题的速查卡实时渲染、放大查看与下载。缩略图按海报式顶部取景，点开进查看器：**适应窗口**保证整张完整可见，切到**原始尺寸**才允许双向拖动看细节 |
-| **指令速查** `commands` | 52 条指令的可搜索索引，含用法、别名与说明 |
-| **关于** `about` | 版本、运行限额、依赖状态与素材库内存占用 |
+| **指令速查** `commands` | 54 条指令的可搜索索引，含用法、别名与说明 |
+| **关于** `about` | 版本、运行限额、ffmpeg 加速引擎状态、安全须知与素材库内存占用 |
 
 ### 需要知道的几件事
 
@@ -164,6 +166,7 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 | `动图信息` | `动图信息` | 查看尺寸、帧数、帧率、时长与体积 | gif信息、gif详情、图片信息 |
 | `动图分解` | `动图分解 [编号或范围]` | 把动图拆成逐帧图片 | gif分解、拆帧 |
 | `动图瘦身` | `动图瘦身 [目标MB]` | 在保画质前提下压到目标体积 | gif压缩、动图压缩 |
+| `调色板` | `调色板 [抖动] [色数] [全图]` | 用全局调色板重绘动图，去色带更干净 | 优化调色、gif调色板、重调色、palette |
 | `转格式` | `转格式 gif \| apng \| webp \| png \| jpg` | 在动图与静图格式之间互转 | 格式转换 |
 
 #### ⟲ 变换 — 翻转、旋转、对称与缩放
@@ -221,7 +224,8 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 | `切图` | `切图 [行x列] [边距]` | 按网格切成多张小图 | 裁剪、网格切图、九宫格 |
 | `导出精灵图` | `导出精灵图 [列数]` | 把动图逐帧铺成一张雪碧图 | 雪碧图、帧序列图 |
 | `视频转动图` | `视频转动图 [0-3秒] [fps 12] [缩放0.6]` | 截取一段视频转成动图 | 视频转gif |
-| `动图转视频` | `动图转视频` | 把动图转成 MP4 便于分享 | gif转mp4、动图转mp4 |
+| `动图转视频` | `动图转视频 [mp4\|webm] [fps 20]` | 把动图转成视频便于分享 | gif转mp4、动图转mp4 |
+| `视频剪辑` | `视频剪辑 [0-8秒] [缩放0.8] [静音]` | 剪一段本地视频并重新压制，默认保留音轨 | 视频截取、剪视频、视频转mp4、剪辑视频 |
 
 #### ✧ 工具箱 — 速查卡片与主题
 
@@ -283,6 +287,55 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 | **字符集** | `标准`、`精细` / `细腻`、`方块` / `色块`、`简约` / `极简`，也可直接给一串自定义字符 |
 | **指令前缀** | `/` `!` `#` `.` `。` 都能识别，不加也行 |
 
+## 加速引擎（ffmpeg）
+
+v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「交给 ffmpeg 子进程算」。差别不是快一点，是内存量级不同：Pillow 路径会把每一帧解成 RGBA 位图堆在 Bot 自己的堆里，帧数一多就是几百 MB 且不一定还给系统；ffmpeg 是流式处理，峰值只发生在子进程里，进程一退全部归还操作系统。
+
+700×700 GIF 实测（`psutil` 每 10 ms 轮询峰值 RSS）：
+
+| 场景 | 峰值内存 | 耗时 |
+| --- | --- | --- |
+| Pillow 进程内降色，80 帧 | **+186 MB**（计入 Bot 堆） | 3.47 s |
+| Pillow 进程内降色，320 帧 | **+713 MB**（计入 Bot 堆） | 14.77 s |
+| ffmpeg 生成全局调色板，80 / 320 帧 | 28.2 / 27.8 MB（子进程） | 0.26 / 0.72 s |
+| ffmpeg 应用调色板 `bayer`，80 / 320 帧 | 47.2 / 50.4 MB（子进程） | 0.64 / 2.14 s |
+| ffmpeg 应用调色板 `sierra2_4a`，80 帧 | 95.7 MB（子进程） | 9.23 s |
+| ffmpeg GIF → MP4（libx264 crf 26） | 197.3 MB（子进程） | 0.45 s（6.78 MB → 1.36 MB） |
+
+帧数从 80 涨到 320，Pillow 路径内存翻了近 4 倍，ffmpeg 路径几乎不动。
+
+### 哪些操作走 ffmpeg
+
+| 指令 | 干了什么 |
+| --- | --- |
+| `调色板` | 两趟全局调色板（`palettegen` → `paletteuse`），比逐帧量化色带更少；5 种抖动、可选只统计动态区域 |
+| `动图转视频` | GIF / APNG / WebP → MP4 或 WebM |
+| `视频剪辑` | 按时间段裁视频、顺手缩放与去音轨，输出仍是视频 |
+| `视频转动图` | 一直走 ffmpeg（v3.2.0 之前也是） |
+
+其余 50 条指令与 WebUI 流水线的 48 个操作全是纯内存路径，不碰 ffmpeg。
+
+### 没有 ffmpeg 会怎样
+
+不崩，也不静默出错：
+
+- `动图转视频` 回落到 `imageio` 的进程内编码（此时只能出 MP4，显式写 `webm` 会明确报错）；
+- `调色板` / `视频剪辑` / `视频转动图` 直接回一句需要 ffmpeg 的提示；
+- 其余指令完全不受影响。
+
+二进制按优先级查找：系统 `PATH` 上的 `ffmpeg` → `imageio[ffmpeg]` 自带的那份（装 `requirements.txt` 时就已下好，插件不额外占磁盘）。当前状态在 WebUI 的**关于**页里能直接看到：引擎来源、版本号、单次超时与并发上限。
+
+### 相关配置
+
+| 配置项 | 默认 | 说明 |
+| --- | --- | --- |
+| `ffmpeg_enabled` | `true` | 关掉即强制全部走内存路径 |
+| `ffmpeg_max_concurrency` | `2` | 同时最多几个 ffmpeg 子进程（1–8），防止多人同时用把机器打满 |
+| `ffmpeg_timeout_seconds` | `120` | 单次子进程超时（5–1800 秒），超时即杀掉并报错 |
+| `palette_default_dither` | `bayer` | `调色板` 不写抖动时用哪种 |
+| `video_clip_max_seconds` | `15` | `视频剪辑` 单次最长输出时长 |
+| `video_clip_format` | `mp4` | `视频剪辑` / `动图转视频` 的默认容器 |
+
 ## 主题
 
 速查卡与 WebUI 共用同一套设计令牌（39 个 CSS 变量），改一处两边同步。
@@ -308,7 +361,7 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 
 ## 配置
 
-在 Dashboard 的插件配置面板里改，共 29 项。
+在 Dashboard 的插件配置面板里改，共 35 项。
 
 | 配置项 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
@@ -341,6 +394,12 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 | `webui_theme` | string | `midnight` | WebUI 默认主题 |
 | `webui_session_mb` | float | `192` | WebUI 素材库内存上限（MB）；素材只存在内存里，超出上限时自动淘汰最旧的素材。 |
 | `webui_session_ttl_seconds` | int | `3600` | WebUI 素材保留时长（秒）；超时未使用的素材会被自动清理。 |
+| `ffmpeg_enabled` | bool | `true` | 启用 ffmpeg 加速层；关掉后「调色板」「视频剪辑」不可用，「动图转视频」回落到内存路径。 |
+| `ffmpeg_max_concurrency` | int | `2` | 同时最多跑几个 ffmpeg 子进程；1~8，越大越吃 CPU。 |
+| `ffmpeg_timeout_seconds` | int | `120` | 单次 ffmpeg 调用的硬性超时（秒）；15~900，超时直接杀掉子进程。 |
+| `palette_default_dither` | string | `bayer` | 「调色板」默认抖动模式；有序网点最快最小，细腻扩散画质最好。 |
+| `video_clip_max_seconds` | float | `15` | 「视频剪辑」最长输出时长（秒）；请求超过这个长度会被截断。 |
+| `video_clip_format` | string | `mp4` | 视频输出容器；mp4 兼容性最好，webm 体积更小。 |
 
 ### 运行限额（默认值）
 
@@ -356,6 +415,9 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 | WebUI 处理链步数 | 12 |
 | WebUI 合成素材数 | 24 |
 | WebUI 素材库 | 192 MB / 3600 s |
+| ffmpeg 单次超时 | 120 s |
+| ffmpeg 并发子进程 | 2 |
+| 视频剪辑最长输出 | 15 s |
 
 ## 常见问题
 
@@ -391,20 +453,37 @@ python astrbot_plugin_gif_toolbox/scripts/render_cards.py
 ### 项目结构
 
 ```
-main.py              指令入口与编排（52 个 handler，统一走 _run 驱动）
+main.py              指令入口与编排（54 个 handler，统一走 _run 驱动）
 catalog.py           指令清单（单一事实来源，指令表/速查卡/WebUI 共用）
-settings.py          配置解析（29 项 → RuntimeSettings）
+settings.py          配置解析（35 项 → RuntimeSettings）
 parsing.py           中文参数解析（倍率、尺寸、边距、帧选择、颜色…）
 sources.py           素材提取与下载（消息链下钻、SSRF 防护）
 media_ops.py         基础动图操作（变速、裁剪、编解码、视频互转）
 media_effects.py     29 种滤镜 + 帧级操作（回旋、抽帧、补帧、瘦身…）
+ffmpeg_ops.py        ffmpeg 子进程层（全局调色板、视频剪辑、转视频；带超时与并发闸）
 char_art.py          ASCII 字符画（图片与文本两种输出）
 cards/               速查卡渲染（themes / template / raster）+ 品牌 logo 定义
 logo.png             插件图标（AstrBot Dashboard 只认这个路径）
-webapi.py            WebUI 后端（15 条路由、51 个操作、内存素材库）
+webapi.py            WebUI 后端（15 条路由、52 个操作、内存素材库）
 pages/toolbox/       WebUI 前端（原生 JS，8 个视图）
-tests/               9 个测试模块、336 项测试
+tests/               10 个测试模块、388 项测试
 ```
+
+## v3.2.0 有什么变化
+
+重活挪出 Bot 进程：调色板重绘、动图转视频、视频剪辑改走 ffmpeg 子进程，峰值内存不再算在机器人头上。
+
+- **新增 ffmpeg 加速层**（`ffmpeg_ops.py`）。走的是 `imageio[ffmpeg]` 早就装好的那个二进制，**磁盘零新增**；
+  子进程带硬性超时（默认 120 s）与并发闸（默认 2），失败只回 stderr 最后一行，不糊一屏日志。
+  320 帧 700×700 GIF 降色：Pillow 进程内 +713 MB / 14.8 s → ffmpeg 子进程 50 MB / 2.1 s。
+- **新增 `调色板 [抖动] [色数] [全图]`**。整段动图共用一张调色板（两趟 `palettegen` / `paletteuse`），
+  平坦区不再帧间爬行；5 种抖动、色数 8–256、可选只统计变化区域或整幅画面。
+- **新增 `视频剪辑 [0-8秒] [缩放0.8] [静音]`**。默认**保留音轨**（纯 Pillow 路线做不到），`-ss` 前置靠关键帧跳转，长片也秒出。
+- **`动图转视频` 支持 WebM**：`动图转视频 [mp4|webm] [fps 20]`。ffmpeg 在时完全不经 Pillow 解帧，内存与帧数解耦；
+  没有 ffmpeg 会自动回落到旧的 imageio 路径（此时只能出 MP4）。
+- **WebUI**：`edit` 分类多一张「调色板」操作卡（可进流水线），「关于」页新增**加速引擎**面板，直接显示 ffmpeg 是否就绪、版本、超时与并发上限。
+- 修了三个解析/时序问题：抖动模式名 `sierra2_4a` 里的 `2` 被当成色数；`动图转视频 mp4` 被解析成 `fps=4`；
+  Windows 上刚落盘的临时文件偶发读不出流表（改成空结果重试一次）。
 
 ## v3.1.5 有什么变化
 

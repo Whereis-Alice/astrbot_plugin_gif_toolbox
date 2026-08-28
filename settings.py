@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .ffmpeg_ops import DITHER_CHOICES, VIDEO_CONTAINERS
 from .media_ops import MediaOptions
 
 DEFAULT_MAX_INPUT_MB = 30.0
@@ -114,6 +115,12 @@ class RuntimeSettings:
     webui_theme: str
     webui_session_bytes: int
     webui_session_ttl_seconds: int
+    ffmpeg_enabled: bool
+    ffmpeg_max_concurrency: int
+    ffmpeg_timeout_seconds: int
+    palette_default_dither: str
+    video_clip_max_seconds: float
+    video_clip_format: str
 
     def media_options(self) -> MediaOptions:
         """Project the settings onto the media layer's validated limits."""
@@ -128,6 +135,9 @@ class RuntimeSettings:
 
 CARD_RENDERERS: tuple[str, ...] = ("auto", "asset", "html", "raster", "text")
 ANIMATION_FORMATS: tuple[str, ...] = ("gif", "apng", "webp")
+
+#: Canonical dither keys accepted by the palette settings.
+DITHER_KEYS: tuple[str, ...] = tuple(value for value, _ in DITHER_CHOICES)
 
 
 def resolve_settings(config: Mapping[str, Any] | Any, theme_keys: tuple[str, ...]) -> RuntimeSettings:
@@ -206,5 +216,21 @@ def resolve_settings(config: Mapping[str, Any] | Any, theme_keys: tuple[str, ...
         ),
         webui_session_ttl_seconds=as_int(
             config_value(config, "webui_session_ttl_seconds", 3600), 3600, 60, 86_400
+        ),
+        ffmpeg_enabled=as_bool(config_value(config, "ffmpeg_enabled", True), True),
+        ffmpeg_max_concurrency=as_int(
+            config_value(config, "ffmpeg_max_concurrency", 2), 2, 1, 8
+        ),
+        ffmpeg_timeout_seconds=as_int(
+            config_value(config, "ffmpeg_timeout_seconds", 120), 120, 15, 900
+        ),
+        palette_default_dither=as_choice(
+            config_value(config, "palette_default_dither", "bayer"), "bayer", DITHER_KEYS
+        ),
+        video_clip_max_seconds=as_float(
+            config_value(config, "video_clip_max_seconds", 15.0), 15.0, 1.0, 120.0
+        ),
+        video_clip_format=as_choice(
+            config_value(config, "video_clip_format", "mp4"), "mp4", VIDEO_CONTAINERS
         ),
     )

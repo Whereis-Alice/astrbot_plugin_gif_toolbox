@@ -1,3 +1,46 @@
+## v3.2.0 - 2026-08-29
+
+新增 **ffmpeg 加速层**：调色板重绘、动图转视频、视频剪辑三条重活交给子进程跑，峰值内存留在子进程里，
+机器人本体几乎不涨。指令数 52 → 54。
+
+### 变更
+
+- **新增 `ffmpeg_ops.py`（约 660 行）**，依赖箭头 `media_effects -> ffmpeg_ops -> media_ops`，只从
+  `media_ops` 取 `MediaOperationError / MediaOptions`，不反向依赖任何上层模块。走的是
+  `imageio[ffmpeg]` 已经装好的那个二进制（`imageio_ffmpeg.get_ffmpeg_exe()`），**磁盘零新增**。
+- **子进程有护栏**：`_invoke()` 统一加硬性 wall-clock 超时（默认 120s，可配 5–1800）与
+  `BoundedSemaphore` 并发闸（默认 2，可配 1–8），Windows 上带 `CREATE_NO_WINDOW` 不闪黑框。
+  失败只把 stderr 最后一行裁到 160 字回给用户，不糊一屏日志。
+- **新增指令 `调色板 [抖动] [色数] [全图]`**（别名 `优化调色` / `gif调色板` / `重调色` / `palette`）。
+  两趟 `palettegen` / `paletteuse`：整段动图共用一张调色板，比 Pillow 的逐帧量化更小更稳，平坦区不再帧间爬行。
+  5 种抖动（有序网点 / 细腻扩散 / 经典扩散 / 复古颗粒 / 硬边不抖）、色数 8–256、统计范围 `diff`（只看变化区域）
+  或 `full`（统计整幅画面）。超预算时按 5 级阶梯降缩放与色数直到达标。
+- **新增指令 `视频剪辑 [0-8秒] [缩放0.8] [静音]`**（别名 `视频截取` / `剪视频` / `视频转mp4` / `剪辑视频`）。
+  默认**保留音轨**（这是 Pillow 路线根本做不到的事），写「静音」去掉；`-ss` 放在 `-i` 前，靠关键帧跳转，
+  长片也能秒出；超出配置上限的时长会被截断，超预算时按 3 级 (缩放, CRF) 阶梯降。
+- **`动图转视频` 改走 ffmpeg 并支持 WebM**：`动图转视频 [mp4|webm] [fps 20]`。ffmpeg 在时完全不经 Pillow
+  解帧（内存与帧数解耦），没有 ffmpeg 时自动回落到原来的 imageio 路径（此时只能出 MP4）。
+- **WebUI**：`edit` 分类新增「调色板」操作卡（3 个参数全部数据驱动，可进流水线），`动图转视频` 多一个容器选择；
+  `/meta` 新增 `engine` 字段，「关于」页新增「加速引擎」面板，显示 ffmpeg 是否就绪、版本、超时与并发上限。
+- **新增 6 项配置**：`ffmpeg_enabled`、`ffmpeg_max_concurrency`、`ffmpeg_timeout_seconds`、
+  `palette_default_dither`、`video_clip_max_seconds`、`video_clip_format`。改完即时生效，不用重启
+  （`_settings()` 每次都把配置推给 `ffmpeg_ops.configure()`）。
+- **新增解析器**：`parse_palette_options()` / `parse_clip_options()` / `parse_video_container()`。
+  时间区间与缩放语法与 `视频转动图` 共用 `parse_video_options()`，两条指令不会各自漂移。
+- 测试 336 → 388 项（新增 `tests/test_ffmpeg_ops.py` 40 项 + 解析器 12 项），子测试 1154 → 1216。
+  子进程用例全部用 `@unittest.skipUnless(ffmpeg_ops.available())` 包住，没有 ffmpeg 的机器仍能全绿；
+  带音轨的样片用 `lavfi` 的 `testsrc` + `sine` 现场合成，仓库不多一个字节的二进制。
+
+### 修复
+
+51. **刚落盘的临时文件偶发读不出流表**。Windows 上文件写完到能被另一个进程完整读到之间有一个窗口
+    （中间还隔着杀毒软件的实时扫描），`probe_media_file()` 会拿到一张空的 stream table，进而误判
+    "这个文件里找不到视频轨道"。改成空结果重试一次（间隔 150ms）再采信。
+52. **抖动模式名里的数字被当成色数**。`sierra2_4a` 里的 `2` 会被色数正则捞出来，于是「细腻扩散」
+    变成"2 色"并直接撞上 8–256 的下限报错。改成匹配到别名后先把它从文本里剔除，再找数字。
+53. **`动图转视频 mp4` 会被解析成 fps=4**。旧实现直接把整段参数丢给 `parse_bounded_int`，`mp4` 的 `4` 就是
+    第一个数字。新增 `parse_video_container()` 先摘容器 token 并从剩余文本里抠掉，再解析帧率。
+
 ## v3.1.5 - 2026-08-29
 
 WebUI 的「批处理」拆成 **拆图 / 合成** 两个独立页签并各自框架级重置；`配字` 补上三种把字压进画面的内嵌排版。

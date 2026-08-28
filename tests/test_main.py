@@ -102,7 +102,7 @@ REGISTRATIONS, UNDECORATED_COMMANDS = _collect_registrations()
 class RegistryTests(unittest.TestCase):
     def test_registration_count_matches_catalog(self):
         self.assertEqual(len(REGISTRATIONS), catalog.command_count())
-        self.assertEqual(len(REGISTRATIONS), 52)
+        self.assertEqual(len(REGISTRATIONS), 54)
 
     def test_command_names_match_catalog_exactly(self):
         registered = {item.name for item in REGISTRATIONS}
@@ -251,7 +251,7 @@ class ModernApiTests(unittest.TestCase):
                 )
 
     def test_driver_helpers_are_actually_reused(self):
-        self.assertEqual(SOURCE.count("self._run("), 27)
+        self.assertEqual(SOURCE.count("self._run("), 29)
         self.assertEqual(SOURCE.count("self._effect_command("), 26)
 
     def test_no_synchronous_sleep_in_handlers(self):
@@ -327,7 +327,7 @@ class ModuleContractTests(unittest.TestCase):
         self.assertEqual(plugin_main.REPO_URL, REPO_URL)
 
     def test_version_matches_metadata(self):
-        self.assertEqual(plugin_main.PLUGIN_VERSION, "v3.1.5")
+        self.assertEqual(plugin_main.PLUGIN_VERSION, "v3.2.0")
         metadata = (PLUGIN_DIR / "metadata.yaml").read_text(encoding="utf-8")
         match = re.search(r"^version:\s*(\S+)\s*$", metadata, re.MULTILINE)
         self.assertIsNotNone(match)

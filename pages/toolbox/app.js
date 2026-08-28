@@ -1569,6 +1569,7 @@ RENDERERS.about = () => {
   const meta = state.meta;
   const stats = state.sessionStats || meta.session;
   const limits = meta.limits;
+  const engine = meta.engine || { available: false, version: "", executable: "", timeout_seconds: 0, max_concurrency: 0 };
   const repo = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox";
 
   return `<div class="viewbar">
@@ -1608,6 +1609,19 @@ RENDERERS.about = () => {
           <dt>速查卡主题</dt><dd>${esc(meta.defaults.card_theme)}</dd>
           <dt>Web 后端</dt><dd>${esc((meta.webui && meta.webui.backend) || "unknown")}</dd>
         </dl></div>
+      </div>
+
+      <div class="panel"><div class="panel-head"><div><span class="eyebrow">Engine</span><h2>加速引擎</h2></div>
+          <div class="head-actions"><span class="badge ${engine.available ? "accent" : ""}">${engine.available ? "已就绪" : "未启用"}</span></div>
+        </div>
+        <div class="panel-body"><dl class="kv">
+          <dt>ffmpeg</dt><dd>${engine.available ? esc(engine.executable || "ffmpeg") : "不可用"}</dd>
+          <dt>版本</dt><dd class="mono">${esc(engine.version || "—")}</dd>
+          <dt>单次超时</dt><dd>${esc(fmtDuration(engine.timeout_seconds))}</dd>
+          <dt>并发上限</dt><dd>${engine.max_concurrency} 个子进程</dd>
+        </dl>
+        <div class="note">${icon("info")}<span>调色板、动图转视频、视频剪辑会交给 ffmpeg 子进程处理：峰值内存留在子进程里，机器人本体几乎不涨。没有 ffmpeg 时这些操作会自动回落到内存路径或直接提示。</span></div>
+        </div>
       </div>
 
       <div class="panel"><div class="panel-head"><div><span class="eyebrow">Security</span><h2>安全须知</h2></div></div>

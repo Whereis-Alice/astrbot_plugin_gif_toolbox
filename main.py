@@ -5,7 +5,7 @@ modules (media_ops / media_effects / char_art / cards / webapi).  Here we only
 
 * resolve runtime settings from the plugin config,
 * turn chat messages into media bytes (via sources.MediaSourceResolver),
-* register the 52 chat commands, and
+* register the 54 chat commands, and
 * mount the Dashboard WebUI routes.
 
 Copyright (C) 2026 Whereis-Alice and AstrBot Plugin Authors.
@@ -28,7 +28,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 from PIL import Image as PILImage
 
-from . import catalog, char_art, media_effects
+from . import catalog, char_art, ffmpeg_ops, media_effects
 from .cards import (
     asset_card_path,
     build_card_html,
@@ -58,6 +58,7 @@ from .parsing import (
     parse_animation_trim,
     parse_bounded_float,
     parse_bounded_int,
+    parse_clip_options,
     parse_collage_layout,
     parse_color,
     parse_duration_ms,
@@ -66,7 +67,9 @@ from .parsing import (
     parse_grid,
     parse_margins,
     parse_output_format,
+    parse_palette_options,
     parse_scale_spec,
+    parse_video_container,
     parse_video_options,
     parse_watermark,
     split_caption_style,
@@ -76,7 +79,7 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.1.5"
+PLUGIN_VERSION = "v3.2.0"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
@@ -164,7 +167,16 @@ class GifToolboxPlugin(Star):
     # settings / infrastructure
     # ------------------------------------------------------------------
     def _settings(self) -> RuntimeSettings:
-        return resolve_settings(self._config, theme_keys())
+        settings = resolve_settings(self._config, theme_keys())
+        # The ffmpeg layer keeps its own module state so worker threads can reach
+        # it without a plugin handle; re-applying here is cheap and keeps a live
+        # config edit in sync without a restart.
+        ffmpeg_ops.configure(
+            enabled=settings.ffmpeg_enabled,
+            max_concurrency=settings.ffmpeg_max_concurrency,
+            timeout_seconds=settings.ffmpeg_timeout_seconds,
+        )
+        return settings
 
     def _resolver(self, settings: RuntimeSettings | None = None) -> MediaSourceResolver:
         return MediaSourceResolver(settings or self._settings())
@@ -667,6 +679,34 @@ class GifToolboxPlugin(Star):
             lambda: self._animation(event, media_effects.shrink_animation, target_bytes),
             busy=f"✂️ 正在压到 {target_mb:g} MB 以内…",
             action="shrink",
+        ):
+            yield item
+
+    @filter.command("调色板", alias={"优化调色", "gif调色板", "重调色", "palette"}, priority=10)
+    async def cmd_palette(self, event: AstrMessageEvent) -> AsyncIterator[Any]:
+        """调色板 [抖动] [色数] [全图] — 用一张全局调色板重绘动图，去色带更干净。"""
+
+        args = self._args(event)
+
+        async def worker() -> Any:
+            settings = self._settings()
+            dither, colors, scope = parse_palette_options(
+                args, settings.palette_default_dither
+            )
+            data = await self._load_image(settings, event)
+            result, note = await asyncio.to_thread(
+                ffmpeg_ops.optimise_palette,
+                data,
+                settings.media_options(),
+                dither=dither,
+                colors=colors,
+                scope=scope,
+                output_format=self._animation_target(data, settings),
+            )
+            return self._image_result(event, note, result)
+
+        async for item in self._run(
+            event, worker, busy="✂️ 正在重算调色板…", action="palette"
         ):
             yield item
 
@@ -1230,24 +1270,74 @@ class GifToolboxPlugin(Star):
 
     @filter.command("动图转视频", alias={"gif转mp4", "动图转mp4"}, priority=10)
     async def cmd_to_video(self, event: AstrMessageEvent) -> AsyncIterator[Any]:
-        """动图转视频 [fps] — 导出 MP4，体积通常比原动图小很多。"""
+        """动图转视频 [mp4|webm] [fps] — 导出视频，体积通常比原动图小很多。"""
 
         args = self._args(event)
 
         async def worker() -> Any:
             settings = self._settings()
-            fps = parse_bounded_int(args, 0, 0, 60) or None
+            container, rest = parse_video_container(args, settings.video_clip_format)
+            fps = parse_bounded_int(rest, 0, 0, 60) or None
             data = await self._load_image(settings, event)
             result, note = await asyncio.to_thread(
-                media_effects.animation_to_video, data, settings.media_options(), fps=fps
+                media_effects.animation_to_video,
+                data,
+                settings.media_options(),
+                fps=fps,
+                container=container,
             )
-            path = await asyncio.to_thread(self._write_temp, result, ".mp4")
+            path = await asyncio.to_thread(self._write_temp, result, "." + container)
             return event.chain_result(
                 [Comp.Plain(note), Comp.Video.fromFileSystem(str(path))]
             )
 
         async for item in self._run(
-            event, worker, busy="▦ 正在转码成 MP4…", action="to_video"
+            event, worker, busy="▦ 正在转码成视频…", action="to_video"
+        ):
+            yield item
+
+    @filter.command(
+        "视频剪辑",
+        alias={"视频截取", "剪视频", "视频转mp4", "剪辑视频"},
+        priority=10,
+    )
+    async def cmd_video_clip(self, event: AstrMessageEvent) -> AsyncIterator[Any]:
+        """视频剪辑 [0-8秒] [缩放0.8] [静音] — 剪一段本地视频并重新压制。"""
+
+        args = self._args(event)
+
+        async def worker() -> Any:
+            settings = self._settings()
+            start, end, scale, mute = parse_clip_options(
+                args, settings.video_default_scale
+            )
+            path, temporary = await self._resolver(settings).load_video_path(event)
+            try:
+                result, note = await asyncio.to_thread(
+                    ffmpeg_ops.video_clip,
+                    path,
+                    start=start,
+                    end=end,
+                    scale=scale,
+                    mute=mute,
+                    container=settings.video_clip_format,
+                    max_duration=settings.video_clip_max_seconds,
+                    max_output_bytes=settings.max_output_bytes,
+                )
+            finally:
+                if temporary:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:  # pragma: no cover - locked file
+                        logger.warning("[%s] 临时视频删不掉：%s", PLUGIN_ID, path)
+            suffix = "." + settings.video_clip_format
+            clip = await asyncio.to_thread(self._write_temp, result, suffix)
+            return event.chain_result(
+                [Comp.Plain(note), Comp.Video.fromFileSystem(str(clip))]
+            )
+
+        async for item in self._run(
+            event, worker, busy="▦ 正在剪辑视频…", action="video_clip"
         ):
             yield item
 

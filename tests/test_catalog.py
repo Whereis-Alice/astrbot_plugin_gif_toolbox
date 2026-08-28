@@ -20,7 +20,7 @@ from astrbot_plugin_gif_toolbox.catalog import (
     plain_text_help,
 )
 
-EXPECTED_COMMANDS = 52
+EXPECTED_COMMANDS = 54
 EXPECTED_CATEGORIES = 7
 EXPECTED_CATEGORY_KEYS = ("tempo", "edit", "transform", "filter", "text", "compose", "meta")
 

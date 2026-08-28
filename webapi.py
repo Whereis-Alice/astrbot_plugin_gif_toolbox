@@ -37,7 +37,7 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import quote
 
-from . import char_art, media_effects, media_ops
+from . import char_art, ffmpeg_ops, media_effects, media_ops
 from .cards import theme_keys, themes_payload
 from .catalog import catalog_payload
 from .media_ops import MediaOperationError, MediaOptions
@@ -328,6 +328,21 @@ OPS: tuple[OpSpec, ...] = (
         params=(ParamSpec("target_mb", "目标体积 (MB)", "float", 2.0, 0.1, 32.0, 0.1),),
     ),
     OpSpec(
+        "palette",
+        "调色板",
+        "edit",
+        "用全局调色板重绘动图，去色带更干净",
+        animated_only=True,
+        params=(
+            ParamSpec("dither", "抖动", "choice", "bayer",
+                      choices=ffmpeg_ops.DITHER_CHOICES,
+                      hint="有序网点最快最小，细腻扩散画质最好"),
+            ParamSpec("colors", "色数", "int", 256, 8, 256, 8),
+            ParamSpec("scope", "统计范围", "choice", "diff",
+                      choices=ffmpeg_ops.PALETTE_SCOPE_CHOICES),
+        ),
+    ),
+    OpSpec(
         "convert",
         "转格式",
         "edit",
@@ -600,9 +615,13 @@ OPS: tuple[OpSpec, ...] = (
         params=(ParamSpec("columns", "列数", "int", 0, 0, 40, 1,
                           hint="0 表示自动接近正方形"),),
     ),
-    OpSpec("to_video", "转视频", "compose", "把动图转成 MP4 便于分享",
+    OpSpec("to_video", "转视频", "compose", "把动图转成视频便于分享",
            animated_only=True,
-           params=(ParamSpec("fps", "帧率", "int", 0, 0, 60, 1, hint="0 表示沿用原速"),)),
+           params=(
+               ParamSpec("container", "容器", "choice", "mp4",
+                         choices=_choice(("mp4", "MP4 / H.264"), ("webm", "WebM / VP9"))),
+               ParamSpec("fps", "帧率", "int", 0, 0, 60, 1, hint="0 表示沿用原速"),
+           )),
     OpSpec(
         "grid",
         "切图",
@@ -1197,6 +1216,7 @@ class ToolboxService:
             "theme_keys": list(theme_keys()),
             "ops": [spec.payload() for spec in OPS],
             "ramps": list(char_art.available_ramps()),
+            "engine": ffmpeg_ops.state(),
             "formats": {
                 "animation": list(ANIMATION_FORMATS),
                 "static": list(STATIC_FORMATS),
@@ -1391,6 +1411,15 @@ class ToolboxService:
             return media_effects.convert_format(
                 data, options, _normalize_format(params["format"])
             )
+        if key == "palette":
+            return ffmpeg_ops.optimise_palette(
+                data,
+                options,
+                dither=str(params["dither"]),
+                colors=int(params["colors"]),
+                scope=str(params["scope"]),
+                output_format=animation_format,
+            )
         if key == "inspect":
             return media_ops.inspect_animation(data)
         if key == "age":
@@ -1414,7 +1443,9 @@ class ToolboxService:
             return media_effects.animation_to_sprite_sheet(data, options, columns)
         if key == "to_video":
             fps = int(params["fps"]) or None
-            return media_effects.animation_to_video(data, options, fps=fps)
+            return media_effects.animation_to_video(
+                data, options, fps=fps, container=str(params["container"])
+            )
         if key == "char_art":
             return char_art.character_art(
                 data,

@@ -18,6 +18,7 @@ from astrbot_plugin_gif_toolbox.parsing import (
     parse_animation_trim,
     parse_bounded_float,
     parse_bounded_int,
+    parse_clip_options,
     parse_collage_layout,
     parse_color,
     parse_crop_anchor,
@@ -27,8 +28,10 @@ from astrbot_plugin_gif_toolbox.parsing import (
     parse_grid,
     parse_margins,
     parse_output_format,
+    parse_palette_options,
     parse_position,
     parse_scale_spec,
+    parse_video_container,
     parse_video_options,
     parse_watermark,
     split_caption,
@@ -289,6 +292,65 @@ class VideoOptionTests(unittest.TestCase):
     def test_invalid_range_raises(self) -> None:
         with self.assertRaises(MediaOperationError):
             parse_video_options("8-3秒", 12, 0.8)
+
+
+class PaletteOptionTests(unittest.TestCase):
+    def test_defaults_come_from_the_config(self) -> None:
+        self.assertEqual(parse_palette_options("", "细腻"), ("sierra2_4a", None, "diff"))
+        self.assertEqual(parse_palette_options("", "nonsense"), ("bayer", None, "diff"))
+
+    def test_alias_and_colour_count(self) -> None:
+        self.assertEqual(parse_palette_options("细腻 128色", "bayer"), ("sierra2_4a", 128, "diff"))
+
+    def test_digits_inside_a_mode_name_are_not_read_as_colours(self) -> None:
+        """bug #52 regression: sierra2_4a used to leak its 2 into the colour count."""
+
+        self.assertEqual(parse_palette_options("sierra2_4a", "bayer"), ("sierra2_4a", None, "diff"))
+
+    def test_scope_alias(self) -> None:
+        self.assertEqual(parse_palette_options("全图", "bayer")[2], "full")
+        self.assertEqual(parse_palette_options("差异", "bayer")[2], "diff")
+
+    def test_bare_number_is_the_colour_count(self) -> None:
+        self.assertEqual(parse_palette_options("64", "bayer")[1], 64)
+
+    def test_out_of_range_colours_raise(self) -> None:
+        for text in ("4色", "999色"):
+            with self.subTest(text=text), self.assertRaises(MediaOperationError):
+                parse_palette_options(text, "bayer")
+
+
+class ClipOptionTests(unittest.TestCase):
+    def test_defaults(self) -> None:
+        self.assertEqual(parse_clip_options("", 0.8), (0.0, None, 0.8, False))
+
+    def test_bare_seconds_become_the_end_point(self) -> None:
+        self.assertEqual(parse_clip_options("8秒", 1.0)[:2], (0.0, 8.0))
+
+    def test_range_scale_and_mute(self) -> None:
+        start, end, scale, mute = parse_clip_options("2-8秒 缩放0.5 静音", 1.0)
+        self.assertEqual((start, end), (2.0, 8.0))
+        self.assertAlmostEqual(scale, 0.5)
+        self.assertTrue(mute)
+
+    def test_english_mute_tokens(self) -> None:
+        for token in ("mute", "noaudio", "无声"):
+            with self.subTest(token=token):
+                self.assertTrue(parse_clip_options("3秒 " + token, 1.0)[3])
+
+
+class VideoContainerTests(unittest.TestCase):
+    def test_default_is_used_when_no_token_is_present(self) -> None:
+        self.assertEqual(parse_video_container("fps 20", "webm"), ("webm", "fps 20"))
+        self.assertEqual(parse_video_container("", "mkv"), ("mp4", ""))
+
+    def test_token_wins_and_is_stripped(self) -> None:
+        """bug #53 regression: the 4 in mp4 used to be parsed as the frame rate."""
+
+        container, rest = parse_video_container("mp4", "webm")
+        self.assertEqual(container, "mp4")
+        self.assertEqual(rest, "")
+        self.assertEqual(parse_video_container("WEBM 24", "mp4"), ("webm", "24"))
 
 
 if __name__ == "__main__":
