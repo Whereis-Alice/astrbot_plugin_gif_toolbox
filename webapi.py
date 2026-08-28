@@ -46,6 +46,31 @@ from .settings import RuntimeSettings
 PLUGIN_NAME = "astrbot_plugin_gif_toolbox"
 PAGE_NAME = "toolbox"
 
+def _declared_version() -> str:
+    """Version string from metadata.yaml, without the leading "v".
+
+    Read from disk instead of importing ``main`` (which imports this module)
+    so the WebUI can never advertise a stale version.
+    """
+    import pathlib
+
+    try:
+        text = (pathlib.Path(__file__).resolve().parent / "metadata.yaml").read_text(
+            encoding="utf-8"
+        )
+    except OSError:
+        return "0.0.0"
+    for line in text.splitlines():
+        if not line.startswith("version:"):
+            continue
+        value = line.split(":", 1)[1].strip().strip("\"'")
+        if value:
+            return value.lstrip("vV")
+    return "0.0.0"
+
+
+PLUGIN_VERSION = _declared_version()
+
 PREVIEW_MAX_SIDE = 720
 PREVIEW_FRAME_SIDE = 132
 PREVIEW_FRAME_LIMIT = 120
@@ -1065,7 +1090,7 @@ class ToolboxService:
         return {
             "plugin": PLUGIN_NAME,
             "page": PAGE_NAME,
-            "version": "3.0.0",
+            "version": PLUGIN_VERSION,
             "catalog": catalog_payload(),
             "themes": themes_payload(),
             "theme_keys": list(theme_keys()),

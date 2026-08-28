@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import io
 import sys
 import unittest
@@ -200,6 +201,37 @@ class AssetTests(unittest.TestCase):
         self.assertIsNotNone(path)
         assert path is not None
         self.assertEqual(path, asset_card_path(DEFAULT_THEME))
+
+
+class VersionDriftTests(unittest.TestCase):
+    """metadata.yaml 是唯一版本来源，其余地方的默认值必须跟着它。"""
+
+    @staticmethod
+    def declared() -> str:
+        text = (Path(__file__).resolve().parents[1] / "metadata.yaml").read_text(
+            encoding="utf-8"
+        )
+        for line in text.splitlines():
+            if line.startswith("version:"):
+                return line.split(":", 1)[1].strip().strip("\"'")
+        raise AssertionError("metadata.yaml 缺少 version 字段")
+
+    def test_card_renderer_defaults_match_metadata(self) -> None:
+        declared = self.declared()
+        for func in (build_card_html, render_card_image):
+            with self.subTest(func=func.__name__):
+                default = inspect.signature(func).parameters["version"].default
+                self.assertEqual(default, declared)
+
+    def test_webapi_meta_version_matches_metadata(self) -> None:
+        from astrbot_plugin_gif_toolbox import webapi
+
+        self.assertEqual(webapi.PLUGIN_VERSION, self.declared().lstrip("vV"))
+
+    def test_render_script_default_matches_metadata(self) -> None:
+        from astrbot_plugin_gif_toolbox.scripts import render_cards
+
+        self.assertEqual(render_cards._default_version(), self.declared())
 
 
 if __name__ == "__main__":

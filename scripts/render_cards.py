@@ -202,12 +202,27 @@ def _resolve_keys(requested: Iterable[str] | None) -> list[str]:
     return resolved
 
 
+def _default_version() -> str:
+    """Read the version label from metadata.yaml so cards never show a stale one."""
+    try:
+        text = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return "v0.0.0"
+    for line in text.splitlines():
+        if not line.startswith("version:"):
+            continue
+        value = line.split(":", 1)[1].strip().strip("\"'")
+        if value:
+            return value
+    return "v0.0.0"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Render GIF Toolbox help cards.")
     parser.add_argument("themes", nargs="*", help="theme keys (default: all)")
     parser.add_argument("--chromium", default=None, help="Chromium executable path")
     parser.add_argument("--prefix", default="/", help="command prefix shown on the card")
-    parser.add_argument("--version", default="v3.0.0", help="version label")
+    parser.add_argument("--version", default=_default_version(), help="version label")
     parser.add_argument("--columns", type=int, default=3, help="card column count")
     parser.add_argument(
         "--width",
