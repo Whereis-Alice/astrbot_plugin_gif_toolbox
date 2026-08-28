@@ -397,6 +397,15 @@ function assetBadges(asset) {
   return bits.join(" · ");
 }
 
+/**
+ * 预览降级提示。后端在动图实在压不进 PREVIEW_MAX_BYTES 时会退回静态首帧，
+ * 并把 preview_static 置真 —— 不说清楚的话用户只会觉得"GIF 不会动"。
+ */
+function previewNote(asset) {
+  if (!asset || !asset.preview_static) return "";
+  return `<p class="note">${icon("info")}<span>这张动图偏大，预览已降级为静帧；点「下载原文件」可拿到完整动效。</span></p>`;
+}
+
 const ORIGIN_LABEL = {
   upload: "上传", url: "链接", process: "流水线", frames: "帧编辑",
   decompose: "拆帧", grid: "切图", multi_gif: "多图合成", collage: "拼图",
@@ -596,11 +605,13 @@ function resultPanelHtml() {
     actions = `<button type="button" class="btn sm" data-act="copy-text">${icon("copy")}复制文本</button>`;
   } else {
     const asset = result.result || {};
-    body = `<div class="preview checker">
+    body = `<div class="preview checker"${asset.preview ? ` data-act="zoom-asset" data-token="${esc(asset.token)}" title="点开放大看"` : ""}>
         ${asset.preview ? `<img src="${esc(asset.preview)}" alt="处理结果" />` : icon("library", "xl")}
         <span class="preview-hint">${esc(assetBadges(asset))}</span>
-      </div>`;
+      </div>
+      ${previewNote(asset)}`;
     actions = `<button type="button" class="btn primary sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载</button>
+      <button type="button" class="btn sm" data-act="zoom-asset" data-token="${esc(asset.token)}">${icon("expand")}放大看</button>
       <button type="button" class="btn sm" data-act="pick" data-token="${esc(asset.token)}">${icon("refresh")}作为新输入</button>`;
   }
 
@@ -640,7 +651,12 @@ RENDERERS.studio = () => {
         <dt>名称</dt><dd>${esc(asset.name || asset.token)}</dd>
         <dt>规格</dt><dd>${esc(assetBadges(asset))}</dd>
         <dt>标识</dt><dd><code>${esc(asset.token)}</code></dd>
-      </dl>`
+      </dl>
+      ${previewNote(asset)}
+      <div class="inline-actions">
+        <button type="button" class="btn ghost sm" data-act="zoom-asset" data-token="${esc(asset.token)}">${icon("expand")}放大看</button>
+        <button type="button" class="btn ghost sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载原文件</button>
+      </div>`
     : `<p class="field-hint">点上面任意一张，把它设成当前输入。</p>`;
 
   return `<div class="deck deck-studio">
@@ -768,6 +784,7 @@ function libraryCard(asset) {
       <span>${esc((asset.width || "?") + "×" + (asset.height || "?"))} · ${esc(fmtBytes(asset.size))}${origin ? " · " + esc(origin) : ""}</span>
     </span>
     <span class="asset-actions">
+      <button type="button" class="btn sm" data-act="zoom-asset" data-token="${esc(asset.token)}">${icon("expand")}看图</button>
       <button type="button" class="btn sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载</button>
       ${timeline}
       <span class="spacer"></span>
@@ -1029,23 +1046,29 @@ async function loadMissingCards() {
   }
 }
 
-function zoomCard(themeKey) {
-  const src = state.cards.get(themeKey);
+/**
+ * 共用灯箱。速查卡和素材预览都走这里，避免两套 DOM / 两套快捷键。
+ *
+ * 注意：AstrBot 的 bridge 只有 apiGet / apiPost / upload / download，
+ * iframe 拿不到可直接 <img src> 的后端 URL，所以灯箱里能放的永远是
+ * 后端下发的 data URL（也就是 asset.preview）。动图预览是否会动，
+ * 完全取决于 webapi._build_preview 有没有保住多帧 —— 见 PREVIEW_MAX_BYTES。
+ */
+function openLightbox({ iconName, title, subtitle, src, alt, hint, onDownload }) {
   if (!src) return;
-  const theme = state.themes.find((t) => t.key === themeKey);
   const box = document.createElement("div");
   box.className = "lightbox";
   box.dataset.mode = "fit";
   box.innerHTML = `<div class="lightbox-bar">
-      <span class="lightbox-title">${icon("cards")}<b>${esc(theme ? theme.name : themeKey)}</b><small>指令速查卡</small></span>
+      <span class="lightbox-title">${icon(iconName)}<b>${esc(title)}</b><small>${esc(subtitle || "")}</small></span>
       <span class="spacer"></span>
-      <span class="lightbox-hint">滚轮滚动 · 双击切换缩放 · Esc 关闭</span>
+      <span class="lightbox-hint">${esc(hint || "滚轮滚动 · 双击切换缩放 · Esc 关闭")}</span>
       <button type="button" class="icon-btn" data-zoom="toggle" title="适应窗口 / 原始尺寸">${icon("expand")}</button>
-      <button type="button" class="icon-btn" data-zoom="download" title="下载 PNG">${icon("download")}</button>
+      ${onDownload ? `<button type="button" class="icon-btn" data-zoom="download" title="下载原文件">${icon("download")}</button>` : ""}
       <button type="button" class="icon-btn" data-zoom="close" title="关闭 (Esc)">${icon("close")}</button>
     </div>
-    <div class="lightbox-stage" data-zoom="backdrop">
-      <img class="fit" src="${esc(src)}" alt="${esc(theme ? theme.name : themeKey)} 速查卡" draggable="false" />
+    <div class="lightbox-stage checker" data-zoom="backdrop">
+      <img class="fit" src="${esc(src)}" alt="${esc(alt || title)}" draggable="false" />
     </div>`;
 
   const img = box.querySelector("img");
@@ -1065,11 +1088,47 @@ function zoomCard(themeKey) {
     const kind = hit ? hit.dataset.zoom : null;
     if (kind === "close") { box.remove(); return; }
     if (kind === "toggle") { setMode(!img.classList.contains("actual")); return; }
-    if (kind === "download") { void downloadCard(themeKey); return; }
+    if (kind === "download") { if (onDownload) void onDownload(); return; }
     if (kind === "backdrop" && event.target === hit) box.remove();
   });
   img.addEventListener("dblclick", () => setMode(!img.classList.contains("actual")));
   document.body.appendChild(box);
+}
+
+function zoomCard(themeKey) {
+  const theme = state.themes.find((t) => t.key === themeKey);
+  openLightbox({
+    iconName: "cards",
+    title: theme ? theme.name : themeKey,
+    subtitle: "指令速查卡",
+    src: state.cards.get(themeKey),
+    alt: (theme ? theme.name : themeKey) + " 速查卡",
+    onDownload: () => downloadCard(themeKey),
+  });
+}
+
+/** 放大看素材/产物。动图在这里会正常播放，静帧降级时会明确说清楚。 */
+function zoomAsset(token) {
+  const asset = assetByToken(token) || (state.result && state.result.result) || null;
+  if (!asset || !asset.preview) {
+    toast("这个素材没有可预览的图像", "warn");
+    return;
+  }
+  const bits = [asset.format];
+  if (asset.width && asset.height) bits.push(asset.width + "×" + asset.height);
+  if (asset.animated) bits.push(asset.frames + " 帧");
+  bits.push(fmtBytes(asset.size));
+  openLightbox({
+    iconName: "library",
+    title: asset.name || asset.token,
+    subtitle: bits.join(" · "),
+    src: asset.preview,
+    alt: asset.name || asset.token,
+    hint: asset.preview_static
+      ? "预览已降级为静帧，下载原文件才能看到动效"
+      : (asset.animated ? "预览为压缩动图 · 下载可得原画质 · Esc 关闭" : "双击切换缩放 · Esc 关闭"),
+    onDownload: () => downloadAsset(asset.token),
+  });
 }
 
 /* ==========================================================================
@@ -1900,6 +1959,9 @@ function onViewClick(event) {
       break;
     case "zoom-card":
       if (themeKey) zoomCard(themeKey);
+      break;
+    case "zoom-asset":
+      if (token) zoomAsset(token);
       break;
     case "apply-theme":
       if (themeKey) {

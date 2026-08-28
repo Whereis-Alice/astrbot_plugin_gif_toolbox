@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import sys
 import time
@@ -67,6 +68,38 @@ def noise_png(size: tuple[int, int] = (640, 640), seed: int = 7) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", compress_level=0)
     return buffer.getvalue()
+
+
+def noise_gif(
+    frames: int = 40,
+    size: tuple[int, int] = (400, 400),
+    seed: int = 11,
+) -> bytes:
+    """A GIF big enough to force the preview encoder down its degradation ladder."""
+
+    rng = Random(seed)
+    images = []
+    for _ in range(frames):
+        frame = Image.new("RGB", size)
+        frame.putdata([
+            (rng.randrange(256), rng.randrange(256), rng.randrange(256))
+            for _ in range(size[0] * size[1])
+        ])
+        images.append(frame)
+    buffer = io.BytesIO()
+    images[0].save(
+        buffer,
+        format="GIF",
+        save_all=True,
+        append_images=images[1:],
+        duration=80,
+        loop=0,
+    )
+    return buffer.getvalue()
+
+
+def _decode_preview(preview: str) -> bytes:
+    return base64.b64decode(str(preview).split(",", 1)[1])
 
 
 def build_service(**kwargs: Any) -> ToolboxService:
@@ -313,6 +346,32 @@ class PipelineTests(unittest.TestCase):
         finally:
             self.service._build_preview = original  # type: ignore[method-assign]
         self.assertEqual(calls, 0)
+
+    def test_small_animation_preview_is_passed_through_untouched(self) -> None:
+        data = gif_bytes(frames=6)
+        session = self.service.adopt(data, name="small.gif")
+        preview = self.service.preview(session)
+        self.assertTrue(str(preview).startswith("data:image/gif;base64,"))
+        self.assertFalse(session.preview_static)
+        self.assertEqual(_decode_preview(preview), data)
+
+    def test_large_animation_preview_keeps_moving(self) -> None:
+        """Regression guard for the preview budget mismatch.
+
+        ``_build_preview`` used to hand ``encode_animation`` a 12 MB budget while
+        rejecting anything over 4.5 MB itself, so every non-trivial GIF silently
+        degraded to a single-frame PNG and the WebUI looked frozen.
+        """
+
+        session = self.service.adopt(noise_gif(), name="heavy.gif")
+        payload = self.service.describe(session)
+        self.assertTrue(payload["animated"])
+        preview = str(payload["preview"])
+        self.assertTrue(preview.startswith("data:image/gif;base64,"), preview[:48])
+        self.assertFalse(payload["preview_static"])
+        with Image.open(io.BytesIO(_decode_preview(preview))) as image:
+            self.assertEqual(image.format, "GIF")
+            self.assertGreater(getattr(image, "n_frames", 1), 1)
 
     def test_single_step_chain(self) -> None:
         result = self.service.run_chain(self.adopt(png_bytes()), [{"op": "grayscale", "params": {}}])

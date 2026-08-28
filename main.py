@@ -76,7 +76,7 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.1.0"
+PLUGIN_VERSION = "v3.1.1"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 

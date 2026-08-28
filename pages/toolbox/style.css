@@ -979,6 +979,17 @@ html[data-dense="1"] .dz-text small { display: none; }
   padding: 0 11px 11px;
 }
 
+/* 详情面板 / 成品面板底部的一排小动作按钮 */
+.inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+/* 成品预览整块可点开灯箱 */
+.preview[data-act] { cursor: zoom-in; }
+.preview[data-act]:hover { border-color: var(--accent); }
+
 /* ==========================================================================
  * Pipeline editor
  * ========================================================================== */

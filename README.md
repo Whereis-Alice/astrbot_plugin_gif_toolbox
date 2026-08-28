@@ -8,7 +8,7 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4`
 
-![version](https://img.shields.io/badge/version-v3.1.0-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.1.1-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
@@ -401,8 +401,19 @@ char_art.py          ASCII 字符画（图片与文本两种输出）
 cards/               速查卡渲染（themes / template / raster）
 webapi.py            WebUI 后端（15 条路由、51 个操作、内存素材库）
 pages/toolbox/       WebUI 前端（原生 JS，7 个视图）
-tests/               9 个测试模块、303 项测试
+tests/               9 个测试模块、308 项测试
 ```
+
+## v3.1.1 有什么变化
+
+WebUI 里的 GIF 现在真的会动了。
+
+- **根因是预览编码的预算错配**：后端给动图编码器 12 MB 预算、自己却按 4.5 MB 收货，编码器第一级就以为达标返回，
+  外层拒收后静默退化成静态首帧 —— 5.2 MB / 400px 的普通 GIF 就已经全静图。现在预算与判定阈值统一，
+  并按"抽帧后总像素"反推预览边长，超预算时先降档重编码而不是放弃动效。顺带体积和耗时一起降了（700px×80 帧样本 8.6s → 1.4s）。
+- **小素材原字节直出**（≤1.4 MB 且长边 ≤1080px），保留原始帧率与调色板。
+- **降级会说清楚**：万一还是压不出动图，素材卡与成品面板会提示"预览已降级为静帧，下载原文件可拿到完整动效"，不再让人以为是 bug。
+- **新增「看图 / 放大看」**：素材库、成品面板、工作台详情都能点开灯箱看大图，灯箱与速查卡共用同一套 DOM 和快捷键。
 
 ## v3.1.0 有什么变化
 

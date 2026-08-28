@@ -74,6 +74,21 @@ PLUGIN_VERSION = _declared_version()
 PREVIEW_MAX_SIDE = 720
 PREVIEW_FRAME_SIDE = 132
 PREVIEW_FRAME_LIMIT = 120
+# 小素材原字节直出的门槛：动图能保住原始帧率和调色板，也不占多少 DOM。
+PREVIEW_PASSTHROUGH_BYTES = 1_400_000
+# 重编码预览的硬上限。这个数字必须和交给 encode_animation 的 max_output_bytes
+# 保持一致：早期版本对内部阶梯给了 12 MB 预算、却在外面按 4.5 MB 判定失败，
+# 于是所有偏大的动图都在"编码成功但被调用方拒收"后退化成静态首帧 —— 这就是
+# WebUI 里 GIF 不会动的根因。
+PREVIEW_MAX_BYTES = 1_800_000
+# 预览最大只在 480 px 的缩略图 / 成品面板里出现，没必要按 720 起步；
+# 想看原画质走 `GET download?token=`。
+PREVIEW_ANIM_SIDE = 480
+# 预览不需要完整帧数，抽帧既能压体积也能显著缩短编码耗时。
+PREVIEW_MAX_FRAMES = 48
+PREVIEW_MIN_SIDE = 200
+# 抽帧后的总像素预算（帧数 x 宽 x 高），超了就先降边长再交给编码器。
+PREVIEW_PIXEL_BUDGET = 9_000_000
 MAX_CHAIN_LENGTH = 12
 MAX_COMPOSE_ITEMS = 24
 TOKEN_BYTES = 12
@@ -628,6 +643,9 @@ class MediaSession:
     # 缩略图缓存：素材字节不可变，data URL 只需要算一次。素材库列表会为
     # 每个条目取一次预览，没有缓存的话每次刷新都要把整份动图重新缩放编码。
     preview_cache: str | None = field(default=None, repr=False, compare=False)
+    # 预览是否已经退化成静态帧。动图退化后前端需要显式提示"点开看动效"，
+    # 否则用户只会以为工具箱把动图弄坏了。
+    preview_static: bool = field(default=False, repr=False, compare=False)
 
     @property
     def size(self) -> int:
@@ -659,6 +677,7 @@ class MediaSession:
         }
         if preview is not None:
             data["preview"] = preview
+            data["preview_static"] = bool(self.animated and self.preview_static)
         return data
 
 
@@ -1028,28 +1047,50 @@ class ToolboxService:
             session.preview_cache = self._build_preview(session) or ""
         return session.preview_cache or None
 
+    def _preview_budget(self, session: MediaSession) -> tuple[int, int]:
+        """Pick (max_side, max_frames) so an animated preview can actually fit.
+
+        源图短于 PREVIEW_MAX_SIDE 时缩放是空操作，光靠 ratio 永远压不下体积；
+        所以这里按"抽帧后的总像素"反推边长，让重编码从一个现实的尺寸起步。
+        """
+
+        largest = max(session.width, session.height)
+        if not session.animated:
+            return max(PREVIEW_MIN_SIDE, min(PREVIEW_MAX_SIDE, largest or PREVIEW_MAX_SIDE)), 1
+        side = min(PREVIEW_ANIM_SIDE, largest) if largest > 0 else PREVIEW_ANIM_SIDE
+        kept = max(1, min(session.frames or 1, PREVIEW_MAX_FRAMES))
+        while side > PREVIEW_MIN_SIDE and kept * side * side > PREVIEW_PIXEL_BUDGET:
+            side = max(PREVIEW_MIN_SIDE, int(side * 0.8))
+        return side, kept
+
     def _build_preview(self, session: MediaSession) -> str | None:
+        session.preview_static = False
         if session.media_format == "MP4":
             return _data_url(session.mime, session.data) if session.size <= 6_000_000 else None
         largest = max(session.width, session.height)
-        if session.size <= 1_400_000 and largest <= PREVIEW_MAX_SIDE * 1.5:
+        # 够小的素材直接原字节内嵌：动图保持原始帧率、原始调色板，最好看也最快。
+        if session.size <= PREVIEW_PASSTHROUGH_BYTES and largest <= PREVIEW_MAX_SIDE * 1.5:
             return _data_url(session.mime, session.data)
+
+        side, max_frames = self._preview_budget(session)
         options = MediaOptions(
-            max_side=PREVIEW_MAX_SIDE,
-            max_frames=self._options().max_frames,
+            max_side=side,
+            max_frames=max_frames,
             gif_max_colors=self._options().gif_max_colors,
-            max_output_bytes=12 * 1024 * 1024,
+            # 预算必须等于外层判定阈值，否则 encode_animation 的降级阶梯
+            # 会以为自己已经达标，压根不会继续往下压。
+            max_output_bytes=PREVIEW_MAX_BYTES,
         )
         # `media_effects._scale` 只认 ratio / width / height —— 光传 max_side 会直接
-        # 抛 MediaOperationError，结果是所有超过 1.4 MB 的素材都拿不到缩略图。
-        # 这里显式把限长换算成比例，max_side 只作为兜底钳制。
-        ratio = min(1.0, PREVIEW_MAX_SIDE / largest) if largest > 0 else 1.0
+        # 抛 MediaOperationError。真正的降边长由 options.max_side 在解帧时完成，
+        # 这里的 ratio 只保留"不放大"语义。
+        ratio = min(1.0, side / largest) if largest > 0 else 1.0
         scaled: bytes | None = None
         try:
             scaled, _ = media_effects.apply_frame_effect(
                 session.data,
                 "scale",
-                {"ratio": ratio, "max_side": PREVIEW_MAX_SIDE},
+                {"ratio": ratio, "max_side": side},
                 options,
                 output_format=session.media_format
                 if session.media_format in ANIMATION_FORMATS
@@ -1058,14 +1099,48 @@ class ToolboxService:
             )
         except (MediaOperationError, OSError, ValueError):
             scaled = None
-        if scaled is None or len(scaled) > 4_500_000:
-            # 动图重编码可能仍然过大（或干脆失败）：退化成首帧静态图，
-            # 保证列表里永远看得到东西，而不是一个占位方块。
+        if scaled is not None and len(scaled) > PREVIEW_MAX_BYTES and session.animated:
+            # 阶梯跑完还是超预算：再来一轮更狠的（半边长 + 半帧数 + 96 色）。
+            scaled = self._retry_animated_preview(session, side, max_frames)
+        if scaled is None or len(scaled) > PREVIEW_MAX_BYTES:
+            # 实在编不出动图才退化成首帧静态图，并且打上标记让前端提示用户。
+            session.preview_static = session.animated
             return self._still_preview(session)
         mime = _MIME_BY_FORMAT.get(
             "PNG" if not session.animated else session.media_format, "image/png"
         )
         return _data_url(mime, scaled)
+
+    def _retry_animated_preview(
+        self,
+        session: MediaSession,
+        side: int,
+        max_frames: int,
+    ) -> bytes | None:
+        """Second, more aggressive pass: keep motion instead of falling back to a still."""
+
+        retry_side = max(PREVIEW_MIN_SIDE, int(side * 0.6))
+        retry_frames = max(8, min(max_frames, 24))
+        options = MediaOptions(
+            max_side=retry_side,
+            max_frames=retry_frames,
+            gif_max_colors=min(self._options().gif_max_colors, 96),
+            max_output_bytes=PREVIEW_MAX_BYTES,
+        )
+        try:
+            payload, _ = media_effects.apply_frame_effect(
+                session.data,
+                "scale",
+                {"ratio": 1.0, "max_side": retry_side},
+                options,
+                output_format=session.media_format
+                if session.media_format in ANIMATION_FORMATS
+                else "GIF",
+                static_format="PNG",
+            )
+        except (MediaOperationError, OSError, ValueError):
+            return None
+        return payload
 
     def _still_preview(self, session: MediaSession) -> str | None:
         """Last-resort thumbnail: first frame, hard-capped, always PNG."""
