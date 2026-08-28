@@ -219,6 +219,24 @@ class SessionStoreTests(unittest.TestCase):
         store.configure(max_bytes=None, ttl_seconds=None)
         self.assertEqual(store.stats()["max_bytes"], 4 * 1024 * 1024)
 
+    def test_sessions_are_listed_newest_first(self) -> None:
+        service = build_service()
+        store = SessionStore()
+        tokens = [
+            store.put(service.adopt(png_bytes(), name=f"{index}.png")).token
+            for index in range(3)
+        ]
+        self.assertEqual([item.token for item in store.sessions()], list(reversed(tokens)))
+
+    def test_sessions_drops_expired_entries(self) -> None:
+        service = build_service()
+        store = SessionStore(ttl_seconds=60.0)
+        stale = service.adopt(png_bytes(), name="stale.png")
+        store.put(stale)
+        fresh = store.put(service.adopt(png_bytes(), name="fresh.png"))
+        stale.created_at = time.monotonic() - 120.0
+        self.assertEqual([item.token for item in store.sessions()], [fresh.token])
+
 
 class MetaTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -275,6 +293,26 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(payload["format"], "PNG")
         self.assertFalse(payload["animated"])
         self.assertTrue(str(payload["preview"]).startswith("data:image/"))
+
+    def test_preview_is_cached_per_session(self) -> None:
+        session = self.service.adopt(gif_bytes(), name="a.gif")
+        first = self.service.preview(session)
+        self.assertTrue(str(first).startswith("data:image/"))
+        self.assertEqual(session.preview_cache, first)
+        calls = 0
+        original = self.service._build_preview
+
+        def counting(target: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            return original(target)
+
+        self.service._build_preview = counting  # type: ignore[method-assign]
+        try:
+            self.assertEqual(self.service.preview(session), first)
+        finally:
+            self.service._build_preview = original  # type: ignore[method-assign]
+        self.assertEqual(calls, 0)
 
     def test_single_step_chain(self) -> None:
         result = self.service.run_chain(self.adopt(png_bytes()), [{"op": "grayscale", "params": {}}])

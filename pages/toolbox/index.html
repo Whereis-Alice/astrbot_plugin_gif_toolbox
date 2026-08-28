@@ -33,62 +33,64 @@
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11.5" height="11.5" rx="2.5"/><path d="M15 6.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v6.5A2.5 2.5 0 0 0 6 15h.5"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11.5v5.5M12 8v.6"/></symbol>
   <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6.5" cy="6.5" r="2.6"/><circle cx="6.5" cy="17.5" r="2.6"/><path d="M8.7 8.3L20 17M8.7 15.7L20 7"/></symbol>
+  <symbol id="i-caret" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+  <symbol id="i-compact" viewBox="0 0 24 24"><path d="M4 12h16M8 7.5l4-3.5 4 3.5M8 16.5l4 3.5 4-3.5"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 19.5h4.5V15M4.5 15v4.5H9M19.5 9V4.5H15"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M8 12h8"/></symbol>
+  <symbol id="i-actual" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M11 8.5v5M8.5 11h5M16 16l4.5 4.5"/></symbol>
 </svg>
 
 <div class="shell" id="shell">
-  <aside class="rail">
-    <a class="brand" href="#/studio" title="GIF 工具箱">
-      <img class="brand-mark" src="./assets/logo.svg" alt="" width="34" height="34" />
+  <header class="appbar">
+    <a class="brand" href="#/studio" title="GIF 工具箱 · Motion Studio">
+      <img class="brand-mark" src="./assets/logo.svg" alt="" width="30" height="30" draggable="false" />
       <span class="brand-text">
         <strong>GIF 工具箱</strong>
-        <small>Motion Studio</small>
+        <small id="brand-sub">动图剪辑 · 滤镜合成 · 帧级重定时 · 速查卡</small>
       </span>
     </a>
 
-    <nav class="nav" id="nav" aria-label="主导航"></nav>
-
-    <div class="rail-foot">
-      <div class="meter" id="rail-meter" hidden>
-        <div class="meter-head"><span>素材库</span><b id="rail-meter-value">0</b></div>
-        <div class="meter-track"><i id="rail-meter-bar" style="width:0%"></i></div>
-      </div>
-      <span class="rail-version" id="rail-version">v—</span>
-    </div>
-  </aside>
-
-  <div class="stage">
-    <header class="topbar">
-      <div class="topbar-title">
-        <h1 id="view-title">工作台</h1>
-        <p id="view-subtitle">上传素材、串联处理步骤、导出成品。</p>
-      </div>
-      <div class="topbar-actions">
-        <button class="icon-btn" id="btn-refresh" type="button" title="重新载入能力清单">
-          <svg class="icon"><use href="#i-refresh"></use></svg>
+    <div class="appbar-actions">
+      <div class="theme-picker">
+        <button class="pill-btn" id="btn-theme" type="button" aria-haspopup="true" aria-expanded="false" title="切换界面主题">
+          <span class="swatches" id="theme-swatch"></span>
+          <span id="theme-label">午夜霓虹</span>
+          <svg class="icon sm"><use href="#i-caret"></use></svg>
         </button>
-        <div class="theme-picker">
-          <button class="icon-btn" id="btn-theme" type="button" aria-haspopup="true" aria-expanded="false" title="切换主题">
-            <svg class="icon"><use href="#i-palette"></use></svg>
-          </button>
-          <div class="theme-menu" id="theme-menu" role="menu" hidden></div>
-        </div>
+        <div class="theme-menu" id="theme-menu" role="menu" hidden></div>
       </div>
-    </header>
+      <button class="pill-btn" id="btn-dense" type="button" title="紧凑模式：压缩间距，一屏塞更多东西">
+        <svg class="icon sm"><use href="#i-compact"></use></svg><span>紧凑</span>
+      </button>
+      <button class="pill-btn" id="btn-refresh" type="button" title="重新载入能力清单与素材库">
+        <svg class="icon sm"><use href="#i-refresh"></use></svg><span>刷新</span>
+      </button>
+      <button class="pill-btn danger" id="btn-purge" type="button" title="释放本次会话的全部素材">
+        <svg class="icon sm"><use href="#i-trash"></use></svg><span>清空素材</span>
+      </button>
+    </div>
+  </header>
 
-    <main class="views" id="views">
-      <section class="view" data-view="studio" hidden></section>
-      <section class="view" data-view="library" hidden></section>
-      <section class="view" data-view="timeline" hidden></section>
-      <section class="view" data-view="batch" hidden></section>
-      <section class="view" data-view="cards" hidden></section>
-      <section class="view" data-view="commands" hidden></section>
-      <section class="view" data-view="about" hidden></section>
-    </main>
-  </div>
+  <nav class="tabbar" id="tabbar" aria-label="主导航"></nav>
+
+  <main class="views" id="views">
+    <section class="view" data-view="studio" hidden></section>
+    <section class="view" data-view="library" hidden></section>
+    <section class="view" data-view="timeline" hidden></section>
+    <section class="view" data-view="batch" hidden></section>
+    <section class="view" data-view="cards" hidden></section>
+    <section class="view" data-view="commands" hidden></section>
+    <section class="view" data-view="about" hidden></section>
+  </main>
+
+  <footer class="statusbar">
+    <span class="status-left" id="status-left"></span>
+    <span class="status-right" id="status-right"></span>
+  </footer>
 </div>
 
 <div class="boot" id="boot">
-  <img src="./assets/logo.svg" alt="" width="72" height="72" />
+  <img src="./assets/logo.svg" alt="" width="64" height="64" draggable="false" />
   <p>正在连接 AstrBot…</p>
 </div>
 
@@ -96,7 +98,7 @@
   <div class="dropveil-card">
     <svg class="icon"><use href="#i-upload"></use></svg>
     <strong>松手即上传</strong>
-    <span>支持 GIF / APNG / WebP / PNG / JPEG / MP4</span>
+    <span>GIF / APNG / WebP / PNG / JPEG / MP4</span>
   </div>
 </div>
 

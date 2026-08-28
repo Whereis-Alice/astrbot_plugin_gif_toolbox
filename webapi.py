@@ -600,6 +600,9 @@ class MediaSession:
     created_at: float = field(default_factory=time.monotonic)
     note: str = ""
     origin: str = "upload"
+    # 缩略图缓存：素材字节不可变，data URL 只需要算一次。素材库列表会为
+    # 每个条目取一次预览，没有缓存的话每次刷新都要把整份动图重新缩放编码。
+    preview_cache: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def size(self) -> int:
@@ -706,6 +709,12 @@ class SessionStore:
         self._items.clear()
         self._total = 0
         return count
+
+    def sessions(self) -> list[MediaSession]:
+        """当前存活的素材，最近使用的排在最前（与前端素材库顺序一致）。"""
+
+        self._expire()
+        return list(reversed(self._items.values()))
 
     def stats(self) -> dict[str, Any]:
         self._expire()
@@ -988,8 +997,13 @@ class ToolboxService:
         return self.store.put(session)
 
     def preview(self, session: MediaSession) -> str | None:
-        """Build a data URL small enough to embed in the page."""
+        """Build a data URL small enough to embed in the page (cached)."""
 
+        if session.preview_cache is None:
+            session.preview_cache = self._build_preview(session) or ""
+        return session.preview_cache or None
+
+    def _build_preview(self, session: MediaSession) -> str | None:
         if session.media_format == "MP4":
             return _data_url(session.mime, session.data) if session.size <= 6_000_000 else None
         largest = max(session.width, session.height)
@@ -1001,11 +1015,16 @@ class ToolboxService:
             gif_max_colors=self._options().gif_max_colors,
             max_output_bytes=12 * 1024 * 1024,
         )
+        # `media_effects._scale` 只认 ratio / width / height —— 光传 max_side 会直接
+        # 抛 MediaOperationError，结果是所有超过 1.4 MB 的素材都拿不到缩略图。
+        # 这里显式把限长换算成比例，max_side 只作为兜底钳制。
+        ratio = min(1.0, PREVIEW_MAX_SIDE / largest) if largest > 0 else 1.0
+        scaled: bytes | None = None
         try:
             scaled, _ = media_effects.apply_frame_effect(
                 session.data,
                 "scale",
-                {"max_side": PREVIEW_MAX_SIDE},
+                {"ratio": ratio, "max_side": PREVIEW_MAX_SIDE},
                 options,
                 output_format=session.media_format
                 if session.media_format in ANIMATION_FORMATS
@@ -1013,13 +1032,29 @@ class ToolboxService:
                 static_format="PNG",
             )
         except (MediaOperationError, OSError, ValueError):
-            return None
-        if len(scaled) > 4_500_000:
-            return None
+            scaled = None
+        if scaled is None or len(scaled) > 4_500_000:
+            # 动图重编码可能仍然过大（或干脆失败）：退化成首帧静态图，
+            # 保证列表里永远看得到东西，而不是一个占位方块。
+            return self._still_preview(session)
         mime = _MIME_BY_FORMAT.get(
             "PNG" if not session.animated else session.media_format, "image/png"
         )
         return _data_url(mime, scaled)
+
+    def _still_preview(self, session: MediaSession) -> str | None:
+        """Last-resort thumbnail: first frame, hard-capped, always PNG."""
+
+        from PIL import Image
+
+        try:
+            with Image.open(BytesIO(session.data)) as image:
+                image.seek(0)
+                frame = image.convert("RGBA")
+            frame.thumbnail((PREVIEW_MAX_SIDE, PREVIEW_MAX_SIDE), Image.LANCZOS)
+            return _data_url("image/png", media_effects.encode_static(frame, "PNG"))
+        except (MediaOperationError, OSError, ValueError, EOFError):
+            return None
 
     def describe(self, session: MediaSession) -> dict[str, Any]:
         return session.payload(preview=self.preview(session))
@@ -1801,7 +1836,14 @@ class ToolboxWebApi:
 
     async def get_library(self) -> Any:
         async def run() -> Any:
-            return _json({"session": self._service.store.stats()})
+            # 会话素材活在后端内存里（默认 1 小时 TTL），但页面刷新 / iframe 重挂载
+            # 会把前端 state.assets 清空。这里把存活素材连缩略图一起吐回去，
+            # 前端就能在启动时恢复整个素材库，而不是看到一个空的工作台。
+            sessions = self._service.store.sessions()
+            assets = await self._offload(
+                lambda: [self._service.describe(item) for item in sessions]
+            )
+            return _json({"assets": assets, "session": self._service.store.stats()})
 
         return await self._guard(run)
 
