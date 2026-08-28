@@ -16,7 +16,8 @@ const VIEWS = [
   { key: "studio", icon: "studio", label: "工作台", tip: "投喂素材 · 串处理步骤 · 出片" },
   { key: "library", icon: "library", label: "素材库", tip: "本次会话的素材与产物" },
   { key: "timeline", icon: "timeline", label: "帧轴", tip: "逐帧取舍与重定时" },
-  { key: "batch", icon: "batch", label: "拆分合成", tip: "一张拆多张 · 多张并一张" },
+  { key: "split", icon: "scissors", label: "拆图", tip: "动图拆逐帧 · 长图切网格" },
+  { key: "compose", icon: "batch", label: "合成", tip: "多张并一张 · 九宫格拼图" },
   { key: "cards", icon: "cards", label: "速查卡", tip: "六套主题速查图" },
   { key: "commands", icon: "commands", label: "指令表", tip: "全部聊天指令与别名" },
   { key: "about", icon: "about", label: "关于", tip: "运行限额 · 会话 · 安全" },
@@ -24,6 +25,9 @@ const VIEWS = [
 
 /** 这些视图内容天然长，交给 .view 自己纵向滚动；其余视图撑满一屏、分区各自滚动。 */
 const SCROLL_VIEWS = new Set(["library", "cards", "about"]);
+
+/** 共用 wbShell 外壳（顶栏 + 素材源细栏 + 主区）的三个工作视图。 */
+const WORK_VIEWS = new Set(["studio", "split", "compose"]);
 
 const VIEW_KEYS = VIEWS.map((v) => v.key);
 const DEFAULT_VIEW = "studio";
@@ -55,6 +59,7 @@ const state = {
   composeOp: "multi_gif",
   composeParams: {},
   composePicks: [],
+  composeResult: null,
   cards: new Map(),
   cardBusy: new Set(),
   cmdQuery: "",
@@ -66,6 +71,8 @@ const state = {
   opsOpen: false,
   pipeOpen: false,
   stageCompare: false,
+  /* 拆图 / 合成两个视图共用的参数浮层：值是 "split" / "compose" / null */
+  paramPop: null,
 };
 
 /* ---- tiny helpers ------------------------------------------------------- */
@@ -334,7 +341,8 @@ function paintTabs() {
   const counts = {
     library: state.assets.length,
     timeline: state.frames ? state.frames.returned : 0,
-    batch: state.composePicks.length,
+    split: state.splitResult ? state.splitResult.count : 0,
+    compose: state.composePicks.length,
     cards: state.cards.size,
     commands: state.meta ? state.meta.catalog.command_count : 0,
   };
@@ -630,16 +638,18 @@ function outputFormatOptions() {
 
 /* ---- 顶栏 ---------------------------------------------------------------- */
 
+/** 顶栏上的当前输入胶囊，工作台与拆图共用。 */
+function inputChipHtml(asset) {
+  if (!asset) return `<span class="bar-chip is-idle"><i class="bar-dot"></i><em>输入</em><b>还没挑素材</b></span>`;
+  return `<span class="bar-chip" title="${esc((asset.name || asset.token) + " · " + assetBadges(asset))}">
+      <i class="bar-dot is-live"></i><em>输入</em><b>${esc(asset.name || asset.token)}</b>
+      <small>${esc(asset.format)}${asset.animated ? " · " + asset.frames + "f" : ""}</small>
+    </span>`;
+}
+
 function studioBarHtml(asset) {
   const limits = state.meta.limits;
   const steps = state.steps.length;
-
-  const inputChip = asset
-    ? `<span class="bar-chip" title="${esc((asset.name || asset.token) + " · " + assetBadges(asset))}">
-        <i class="bar-dot is-live"></i><em>输入</em><b>${esc(asset.name || asset.token)}</b>
-        <small>${esc(asset.format)}${asset.animated ? " · " + asset.frames + "f" : ""}</small>
-      </span>`
-    : `<span class="bar-chip is-idle"><i class="bar-dot"></i><em>输入</em><b>还没挑素材</b></span>`;
 
   return `<div class="studio-bar">
     <div class="pop-anchor">
@@ -654,7 +664,7 @@ function studioBarHtml(asset) {
     </button>
     ${steps ? `<button type="button" class="icon-btn danger" data-act="clear-steps" title="清空流水线">${icon("trash")}</button>` : ""}
     <span class="bar-div"></span>
-    ${inputChip}
+    ${inputChipHtml(asset)}
     <span class="spacer"></span>
     <span class="foot-label">出片</span>
     <div class="select-wrap compact"><select id="output-format" title="输出格式">${outputFormatOptions()}</select></div>
@@ -680,26 +690,48 @@ function opPopHtml() {
 
 /* ---- 素材源细栏 --------------------------------------------------------- */
 
-function studioRailHtml(asset) {
+/**
+ * 素材源细栏。工作台 / 拆图 / 合成三个视图共用一套外壳，只有选取语义不同：
+ *   mode "single" —— 点一张就设成当前输入（工作台、拆图）；
+ *   mode "multi"  —— 点一张加入 / 移出合成队列，缩略图上带序号（合成）。
+ * 收起后只剩 46px 竖排把手，成品区永远是视觉重心。
+ */
+function sourceRailHtml(asset, { mode = "single" } = {}) {
   const limits = state.meta.limits;
   const count = state.assets.length;
+  const multi = mode === "multi";
+  const picked = state.composePicks.length;
 
   if (!state.railOpen) {
     return `<aside class="rail is-closed">
       <button type="button" class="rail-peek" data-act="toggle-rail" title="展开素材源栏">
         ${icon("chev-right")}
         <span class="rail-vert">素材源</span>
-        <span class="badge${count ? " accent" : ""}">${count}</span>
+        <span class="badge${count ? " accent" : ""}">${multi ? picked + "/" + count : count}</span>
       </button>
     </aside>`;
   }
 
   const pool = count
-    ? `<div class="pool">${state.assets.map((a) => thumbHtml(a, { selected: a.token === state.selected })).join("")}</div>`
+    ? `<div class="pool">${state.assets
+        .map((a) => (multi
+          ? thumbHtml(a, { selected: state.composePicks.includes(a.token), order: composeOrderOf(a.token), act: "compose-add" })
+          : thumbHtml(a, { selected: a.token === state.selected })))
+        .join("")}</div>`
     : emptyState("还没有素材", "拖一张图进来，或粘一条公网直链。", "", "upload");
 
-  const pick = asset
-    ? `<div class="rail-pick">
+  let pick;
+  if (multi) {
+    pick = `<div class="rail-pick">
+        <b>点缩略图加入队列</b>
+        <span class="mono">已选 ${picked} / ${limits.max_compose_items} · 再点一次移出</span>
+        <div class="rail-pick-acts">
+          <button type="button" class="btn ghost sm" data-act="compose-all"${count ? "" : " disabled"}>${icon("plus")}全选</button>
+          <button type="button" class="btn ghost sm" data-act="compose-clear"${picked ? "" : " disabled"}>${icon("close")}清空</button>
+        </div>
+      </div>`;
+  } else if (asset) {
+    pick = `<div class="rail-pick">
         <b title="${esc(asset.name || asset.token)}">${esc(asset.name || asset.token)}</b>
         <span class="mono">${esc(assetBadges(asset))}</span>
         ${previewNote(asset)}
@@ -709,15 +741,17 @@ function studioRailHtml(asset) {
             ? `<button type="button" class="btn ghost sm" data-act="open-timeline" data-token="${esc(asset.token)}">${icon("timeline")}逐帧</button>`
             : `<button type="button" class="btn ghost sm" data-act="download" data-token="${esc(asset.token)}">${icon("download")}下载</button>`}
         </div>
-      </div>`
-    : `<p class="field-hint">点一张缩略图，把它设成当前输入。</p>`;
+      </div>`;
+  } else {
+    pick = `<p class="field-hint">点一张缩略图，把它设成当前输入。</p>`;
+  }
 
   return `<aside class="rail">
     <section class="panel fill">
       <div class="panel-head">
-        <div><span class="eyebrow">Input</span><h2>素材源</h2></div>
+        <div><span class="eyebrow">${multi ? "Sources" : "Input"}</span><h2>素材源</h2></div>
         <div class="head-actions">
-          <span class="badge${count ? " accent" : ""}">${count}</span>
+          <span class="badge${count ? " accent" : ""}">${multi ? picked + " / " + limits.max_compose_items : count}</span>
           <a class="icon-btn" href="#/library" title="到素材库看大图与全部动作">${icon("library")}</a>
           <button type="button" class="icon-btn" data-act="toggle-rail" title="收起素材源栏">${icon("chev-left")}</button>
         </div>
@@ -740,6 +774,33 @@ function studioRailHtml(asset) {
       </div>
     </section>
   </aside>`;
+}
+
+/** 合成队列里的排位，没入队返回 null（缩略图就不画序号角标）。 */
+function composeOrderOf(token) {
+  const index = state.composePicks.indexOf(token);
+  return index < 0 ? null : index + 1;
+}
+
+/**
+ * 三个工作视图共用的外壳：一条顶栏 + 主体（素材源细栏 · 主区 · 抽屉 · 遮罩）。
+ * 只有这里知道 shell 上要挂哪些状态类，各视图只管往里塞片段。
+ */
+function wbShell({ bar, rail = "", main = "", drawer = "", scrim = false, extra = "" }) {
+  const shell = ["studio"];
+  if (!state.railOpen) shell.push("rail-closed");
+  if (state.opsOpen) shell.push("ops-open");
+  if (state.pipeOpen) shell.push("pipe-open");
+  return `<div class="${shell.join(" ")}">
+    ${bar}
+    <div class="studio-body">
+      ${rail}
+      ${main}
+      ${drawer}
+      ${scrim ? `<div class="studio-scrim" data-act="close-overlays"></div>` : ""}
+    </div>
+    ${extra}
+  </div>`;
 }
 
 /* ---- 成品舞台 ----------------------------------------------------------- */
@@ -851,28 +912,22 @@ function pipeDrawerHtml() {
 
 RENDERERS.studio = () => {
   const asset = currentAsset();
-  const shell = ["studio"];
-  if (!state.railOpen) shell.push("rail-closed");
-  if (state.opsOpen) shell.push("ops-open");
-  if (state.pipeOpen) shell.push("pipe-open");
-
-  return `<div class="${shell.join(" ")}">
-    ${studioBarHtml(asset)}
-    <div class="studio-body">
-      ${studioRailHtml(asset)}
-      ${stageHtml(asset)}
-      ${state.pipeOpen ? pipeDrawerHtml() : ""}
-      ${state.opsOpen ? `<div class="studio-scrim" data-act="close-overlays"></div>` : ""}
-    </div>
-  </div>`;
+  return wbShell({
+    bar: studioBarHtml(asset),
+    rail: sourceRailHtml(asset),
+    main: stageHtml(asset),
+    drawer: state.pipeOpen ? pipeDrawerHtml() : "",
+    scrim: state.opsOpen,
+  });
 };
 
-/** 关掉工作台上所有浮层。返回是否真的关掉了什么，方便 Esc 逐层退出。 */
+/** 关掉工作视图上所有浮层。返回是否真的关掉了什么，方便 Esc 逐层退出。 */
 function closeStudioOverlays() {
-  const had = state.opsOpen || state.pipeOpen;
+  const had = state.opsOpen || state.pipeOpen || !!state.paramPop;
   state.opsOpen = false;
   state.pipeOpen = false;
-  if (had && state.view === "studio") render("studio");
+  state.paramPop = null;
+  if (had && WORK_VIEWS.has(state.view)) render(state.view);
   return had;
 }
 
@@ -1094,75 +1149,212 @@ function segmented(act, options, current) {
     .join("")}</div>`;
 }
 
-RENDERERS.batch = () => {
+/**
+ * 拆图 / 合成共用的参数浮层。以前这两组参数常驻面板里，把成品挤成一条缝；
+ * 现在收进顶栏浮层，主区完整让给结果。
+ */
+function paramPopHtml(scope, op, values) {
+  const count = op.params ? op.params.length : 0;
+  return `<div class="param-pop" role="dialog" aria-label="${esc(op.label)}参数">
+    <div class="op-pop-head">
+      <span class="eyebrow">Params</span>
+      <strong>${esc(op.label)}</strong>
+      <span class="badge accent">${count} 项</span>
+      <span class="spacer"></span>
+      <button type="button" class="icon-btn" data-act="close-overlays" title="关闭（Esc）">${icon("close")}</button>
+    </div>
+    <p class="field-hint">${esc(op.summary)}</p>
+    <div class="param-pop-body"><div class="param-grid">${paramsHtml(op, values, scope)}</div></div>
+  </div>`;
+}
+
+/** 顶栏上的「参数」按钮 + 浮层，两个视图只差 scope。 */
+function paramTriggerHtml(scope, op, values) {
+  const open = state.paramPop === scope;
+  return `<div class="pop-anchor">
+    <button type="button" class="btn accent${open ? " is-on" : ""}" data-act="toggle-param" data-value="${scope}"
+      aria-expanded="${open ? "true" : "false"}" aria-haspopup="dialog" title="调这一步的参数">
+      ${icon("wand")}参数${icon("caret", "sm")}
+    </button>
+    ${open ? paramPopHtml(scope, op, values) : ""}
+  </div>`;
+}
+
+/* ==========================================================================
+ * 拆图：一张进，多张出。主区只放拆出来的片。
+ * ========================================================================== */
+
+RENDERERS.split = () => {
   const asset = currentAsset();
-  const splitOp = state.opsByKey.get(state.splitOp) || splitOps()[0];
-  const composeOp = state.opsByKey.get(state.composeOp) || composeOps()[0];
+  const op = state.opsByKey.get(state.splitOp) || splitOps()[0];
+  const done = state.splitResult;
+
+  const bar = `<div class="studio-bar">
+    <span class="bar-tag">切法</span>
+    ${segmented("split-op", splitOps().map((o) => ({ key: o.key, label: o.label })), op.key)}
+    ${paramTriggerHtml("split", op, state.splitParams)}
+    <span class="bar-div"></span>
+    ${inputChipHtml(asset)}
+    <span class="spacer"></span>
+    <button type="button" class="btn primary" data-act="run-split"${asset ? "" : " disabled"}
+      title="开始拆（Ctrl / ⌘ + Enter）">${icon("scissors")}开始拆</button>
+  </div>`;
+
+  let mode = "empty";
+  let body;
+  if (done && done.results.length) {
+    mode = "result";
+    body = `<div class="shard-grid">${done.results
+      .map((a, i) => thumbHtml(a, { order: i + 1, selected: a.token === state.selected }))
+      .join("")}</div>`;
+  } else if (asset) {
+    mode = "input";
+    body = emptyState(
+      "还没拆",
+      "「" + op.label + "」" + op.summary + "。点右上角「开始拆」，碎片会铺在这里，并同时进素材库。",
+      `<button type="button" class="btn accent sm" data-act="run-split">${icon("scissors")}开始拆${esc(asset.name || asset.token)}</button>`,
+      "scissors",
+    );
+  } else {
+    body = emptyState(
+      "先挑一张要拆的素材",
+      "动图可以拆成逐帧，长图 / 精灵图可以按网格切开。",
+      state.railOpen ? "" : `<button type="button" class="btn accent sm" data-act="toggle-rail">${icon("chev-right")}展开素材源</button>`,
+      "scissors",
+    );
+  }
+
+  const main = `<section class="stage panel fill">
+    <div class="panel-head stage-head">
+      <div><span class="eyebrow">One → Many</span><h2>碎片</h2></div>
+      <span class="stage-state" data-mode="${mode}">${done ? done.count + " 张" : STAGE_STATE[mode]}</span>
+      <div class="head-actions">
+        ${done && done.truncated ? `<span class="badge warn">已截断到上限</span>` : ""}
+        ${done && done.results.length
+          ? `<button type="button" class="btn ghost sm" data-act="split-to-compose">${icon("batch")}全部送去合成</button>
+             <button type="button" class="icon-btn" data-act="clear-split" title="清掉这批碎片（素材库里仍保留）">${icon("close")}</button>`
+          : ""}
+      </div>
+    </div>
+    <div class="stage-canvas" data-mode="${done && done.results.length ? "grid" : mode}">${body}</div>
+  </section>`;
+
+  return wbShell({ bar, rail: sourceRailHtml(asset), main, scrim: !!state.paramPop });
+};
+
+/* ==========================================================================
+ * 合成：多张进，一张出。主区放成品，底部一条可排序的顺序带。
+ * ========================================================================== */
+
+RENDERERS.compose = () => {
+  const asset = currentAsset();
+  const op = state.opsByKey.get(state.composeOp) || composeOps()[0];
   const limits = state.meta.limits;
+  const picks = state.composePicks;
+  const out = state.composeResult;
 
-  const splitResults = state.splitResult
-    ? `<div class="pool wide">${state.splitResult.results.map((a, i) => thumbHtml(a, { order: i + 1 })).join("")}</div>`
-    : `<div class="note">${icon("info")}<span>拆出来的每一张都会进素材库，可以直接拿去合成或下载。</span></div>`;
+  const bar = `<div class="studio-bar">
+    <span class="bar-tag">合法</span>
+    ${segmented("compose-op", composeOps().map((o) => ({ key: o.key, label: o.label })), op.key)}
+    ${paramTriggerHtml("compose", op, state.composeParams)}
+    <span class="bar-div"></span>
+    <span class="bar-chip${picks.length ? "" : " is-idle"}">
+      <i class="bar-dot${picks.length >= 2 ? " is-live" : ""}"></i><em>队列</em>
+      <b>${picks.length ? picks.length + " 张已排好" : "还没选素材"}</b>
+      <small>上限 ${limits.max_compose_items}</small>
+    </span>
+    <span class="spacer"></span>
+    <button type="button" class="btn primary" data-act="run-compose"${picks.length >= 2 ? "" : " disabled"}
+      title="开始合成（Ctrl / ⌘ + Enter）">${icon("batch")}开始合成</button>
+  </div>`;
 
-  const splitPanel = `<section class="panel fill">
-      <div class="panel-head">
-        <div><span class="eyebrow">One → Many</span><h2>拆分</h2></div>
-        <div class="head-actions">
-          <span class="badge${asset ? " accent" : ""}">${asset ? esc(asset.name || asset.token) : "未选素材"}</span>
-        </div>
-      </div>
-      <div class="panel-body">
-        ${segmented("split-op", splitOps().map((o) => ({ key: o.key, label: o.label })), splitOp.key)}
-        <p class="field-hint">${esc(splitOp.summary)}</p>
-        <div class="param-grid">${paramsHtml(splitOp, state.splitParams, "split")}</div>
-        ${state.splitResult ? `<div class="toolrow"><span class="badge accent">共 ${state.splitResult.count} 张${state.splitResult.truncated ? " · 已截断" : ""}</span></div>` : ""}
-        ${splitResults}
-      </div>
-      <div class="panel-foot">
-        <span class="foot-label">把动图拆成逐帧，或把长图 / 精灵图切成网格</span>
-        <span class="spacer"></span>
-        <button type="button" class="btn primary sm" data-act="run-split" ${asset ? "" : "disabled"}>${icon("scissors")}拆开</button>
-      </div>
-    </section>`;
+  let mode = "empty";
+  let body;
+  let float = "";
+  if (out && out.result) {
+    mode = "result";
+    body = stageMediaHtml(out.result, "");
+    float = `<button type="button" class="btn primary sm" data-act="download" data-token="${esc(out.result.token)}">${icon("download")}下载</button>
+      <button type="button" class="btn sm" data-act="zoom-asset" data-token="${esc(out.result.token)}">${icon("expand")}看原尺寸</button>
+      <button type="button" class="btn sm" data-act="compose-continue" data-token="${esc(out.result.token)}">${icon("refresh")}送去工作台</button>`;
+  } else if (picks.length >= 2) {
+    mode = "input";
+    body = emptyState(
+      "队列已就绪",
+      "「" + op.label + "」" + op.summary + "。顺序按底部那条带子来，点右上角「开始合成」。",
+      `<button type="button" class="btn accent sm" data-act="run-compose">${icon("batch")}把这 ${picks.length} 张并成一张</button>`,
+      "batch",
+    );
+  } else {
+    body = emptyState(
+      picks.length ? "还差一张" : "队列是空的",
+      "在左边素材源里点缩略图加入队列，至少两张才能合成；再点一次可以移出。",
+      state.railOpen ? "" : `<button type="button" class="btn accent sm" data-act="toggle-rail">${icon("chev-right")}展开素材源</button>`,
+      "batch",
+    );
+  }
 
-  const picks = state.composePicks
+  const cost = out && out.elapsed_ms !== undefined && out.elapsed_ms !== null
+    ? `<span class="badge ok">${esc(fmtMs(out.elapsed_ms))}</span>`
+    : "";
+  const notes = out ? (out.notes || []).map((note) => `<div class="note">${icon("info")}<span>${esc(note)}</span></div>`).join("") : "";
+
+  const main = `<section class="stage panel fill">
+    <div class="panel-head stage-head">
+      <div><span class="eyebrow">Many → One</span><h2>成品</h2></div>
+      <span class="stage-state" data-mode="${mode}">${STAGE_STATE[mode]}</span>
+      <div class="head-actions">
+        ${cost}
+        ${out ? `<button type="button" class="icon-btn" data-act="clear-compose" title="清掉这次的成品">${icon("close")}</button>` : ""}
+      </div>
+    </div>
+    <div class="stage-canvas" data-mode="${mode}">
+      ${body}
+      ${float ? `<div class="stage-float">${float}</div>` : ""}
+    </div>
+    ${notes ? `<div class="stage-foot">${notes}</div>` : ""}
+    ${orderStripHtml()}
+  </section>`;
+
+  return wbShell({ bar, rail: sourceRailHtml(asset, { mode: "multi" }), main, scrim: !!state.paramPop });
+};
+
+/** 底部顺序带：合成的唯一"编排面"，横向滚动，一眼看全并能就地调序。 */
+function orderStripHtml() {
+  const picks = state.composePicks;
+  if (!picks.length) {
+    return `<div class="order-strip is-empty">
+      <span class="order-label">顺序</span>
+      <span class="order-hint">左边点一张就排到这里，从左到右就是合成顺序</span>
+    </div>`;
+  }
+  const slots = picks
     .map((token, index) => {
       const item = assetOf(token);
-      return item ? thumbHtml(item, { order: index + 1, act: "compose-drop" }) : "";
+      if (!item) return "";
+      const shot = item.preview
+        ? `<img src="${esc(item.preview)}" alt="" loading="lazy" />`
+        : icon("frame", "lg");
+      return `<div class="order-slot" title="${esc(item.name || token)}">
+        <span class="order-shot checker" data-act="zoom-asset" data-token="${esc(token)}">${shot}<i class="order-no">${index + 1}</i></span>
+        <div class="order-acts">
+          <button type="button" class="icon-btn xs" data-act="compose-move" data-token="${esc(token)}" data-value="-1"${index ? "" : " disabled"} title="往前挪">${icon("chev-left")}</button>
+          <button type="button" class="icon-btn xs danger" data-act="compose-drop" data-token="${esc(token)}" title="移出队列">${icon("close")}</button>
+          <button type="button" class="icon-btn xs" data-act="compose-move" data-token="${esc(token)}" data-value="1"${index === picks.length - 1 ? "" : " disabled"} title="往后挪">${icon("chev-right")}</button>
+        </div>
+      </div>`;
     })
     .join("");
+  return `<div class="order-strip">
+    <span class="order-label">顺序<b>${picks.length}</b></span>
+    <div class="order-track">${slots}</div>
+    <button type="button" class="btn ghost sm" data-act="compose-reverse" title="整条倒序">${icon("refresh")}倒序</button>
+    <button type="button" class="btn ghost sm" data-act="compose-clear">${icon("trash")}清空</button>
+  </div>`;
+}
 
-  const pool = state.assets.length
-    ? `<div class="pool">${state.assets
-        .map((a) => thumbHtml(a, { selected: state.composePicks.includes(a.token), act: "compose-add" }))
-        .join("")}</div>`
-    : emptyState("素材库空着", "先去工作台上传几张图。");
-
-  const composePanel = `<section class="panel fill">
-      <div class="panel-head">
-        <div><span class="eyebrow">Many → One</span><h2>合成</h2></div>
-        <div class="head-actions">
-          <span class="badge${state.composePicks.length ? " accent" : ""}">已选 ${state.composePicks.length} / ${limits.max_compose_items}</span>
-          ${state.composePicks.length ? `<button type="button" class="btn ghost sm" data-act="compose-clear">清空</button>` : ""}
-        </div>
-      </div>
-      <div class="panel-body">
-        ${segmented("compose-op", composeOps().map((o) => ({ key: o.key, label: o.label })), composeOp.key)}
-        <p class="field-hint">${esc(composeOp.summary)}</p>
-        <div class="param-grid">${paramsHtml(composeOp, state.composeParams, "compose")}</div>
-        <span class="field-label">点击加入（再点已选项可移除）</span>
-        ${pool}
-        ${picks ? `<span class="field-label">合成顺序</span><div class="pool">${picks}</div>` : ""}
-      </div>
-      <div class="panel-foot">
-        <span class="foot-label">按点击顺序排列，最多 ${limits.max_compose_items} 张</span>
-        <span class="spacer"></span>
-        <button type="button" class="btn primary sm" data-act="run-compose" ${state.composePicks.length >= 2 ? "" : "disabled"}>${icon("batch")}合成</button>
-      </div>
-    </section>`;
-
-  return `<div class="deck deck-halves">${splitPanel}${composePanel}</div>`;
-};
+RENDERERS["split:after"] = () => { wireDropzone(); };
+RENDERERS["compose:after"] = () => { wireDropzone(); };
 
 /* ==========================================================================
  * Cards gallery
@@ -1700,7 +1892,7 @@ function selectSplitOp(key) {
   state.splitOp = key;
   state.splitParams = defaultParams(op);
   state.splitResult = null;
-  render("batch");
+  render("split");
 }
 
 function selectComposeOp(key) {
@@ -1708,7 +1900,8 @@ function selectComposeOp(key) {
   if (!op) return;
   state.composeOp = key;
   state.composeParams = defaultParams(op);
-  render("batch");
+  state.composeResult = null;
+  render("compose");
 }
 
 function toggleComposePick(token) {
@@ -1723,7 +1916,49 @@ function toggleComposePick(token) {
     }
     state.composePicks.push(token);
   }
-  render("batch");
+  render(state.view === "split" ? "split" : "compose");
+}
+
+/** 把素材库里还没排进队列的都补进来，够不够上限由 pushCompose 兜。 */
+function addAllToCompose() {
+  const max = state.meta.limits.max_compose_items;
+  let added = 0;
+  for (const item of state.assets) {
+    if (state.composePicks.length >= max) break;
+    if (state.composePicks.includes(item.token)) continue;
+    state.composePicks.push(item.token);
+    added += 1;
+  }
+  if (!added) {
+    toast(state.composePicks.length >= max ? "队列已满（上限 " + max + " 张）" : "素材都已经在队列里了", "warn");
+    return;
+  }
+  toast("加了 " + added + " 张进队列", "ok", 2200);
+  paintTabs();
+  render(state.view === "split" ? "split" : "compose");
+}
+
+/** 顺序带上就地挪一格。delta 只认 ±1。 */
+function moveComposePick(token, delta) {
+  const from = state.composePicks.indexOf(token);
+  if (from < 0 || !delta) return;
+  const to = from + (delta > 0 ? 1 : -1);
+  if (to < 0 || to >= state.composePicks.length) return;
+  const [item] = state.composePicks.splice(from, 1);
+  state.composePicks.splice(to, 0, item);
+  render("compose");
+}
+
+/** 拆完直接接着合：碎片按拆出的顺序灌进队列，然后跳到合成视图。 */
+function splitToCompose() {
+  const done = state.splitResult;
+  if (!done || !done.results.length) return;
+  const max = state.meta.limits.max_compose_items;
+  state.composePicks = done.results.slice(0, max).map((a) => a.token);
+  state.composeResult = null;
+  if (done.results.length > max) toast("只取了前 " + max + " 张（合成上限）", "warn");
+  paintTabs();
+  go("compose");
 }
 
 async function runSplit(button) {
@@ -1744,7 +1979,7 @@ async function runSplit(button) {
       state.splitResult = payload;
       toast("拆出 " + payload.count + " 张" + (payload.truncated ? "（已截断到上限）" : ""), "ok");
       paintTabs();
-      render("batch");
+      render("split");
     } catch (error) {
       toast("拆分失败：" + errText(error), "err", 6500);
     }
@@ -1765,15 +2000,15 @@ async function runCompose(button) {
         params: state.composeParams,
       });
       absorb(payload);
-      state.result = {
-        kind: "media",
-        applied: [(op ? op.label : state.composeOp) + " · " + state.composePicks.length + " 张"],
+      state.composeResult = {
+        label: (op ? op.label : state.composeOp) + " · " + state.composePicks.length + " 张",
         notes: payload.notes || [],
         result: payload.result,
+        elapsed_ms: payload.elapsed_ms,
       };
       toast("合成完成", "ok");
       paintTabs();
-      go("studio");
+      render("compose");
     } catch (error) {
       toast("合成失败：" + errText(error), "err", 6500);
     }
@@ -1797,6 +2032,9 @@ function forgetToken(token) {
     state.splitResult.results = state.splitResult.results.filter((a) => a.token !== token);
   }
   if (state.result && state.result.result && state.result.result.token === token) state.result = null;
+  if (state.composeResult && state.composeResult.result && state.composeResult.result.token === token) {
+    state.composeResult = null;
+  }
 }
 
 async function releaseAll(button) {
@@ -2047,7 +2285,43 @@ function onViewClick(event) {
       break;
     case "compose-clear":
       state.composePicks = [];
-      render("batch");
+      render("compose");
+      break;
+    case "compose-all":
+      addAllToCompose();
+      break;
+    case "compose-move":
+      if (token) moveComposePick(token, Number(value) || 0);
+      break;
+    case "compose-reverse":
+      if (state.composePicks.length > 1) {
+        state.composePicks.reverse();
+        render("compose");
+      }
+      break;
+    case "compose-continue":
+      if (token) {
+        state.selected = token;
+        go("studio");
+      }
+      break;
+    case "clear-compose":
+      state.composeResult = null;
+      render("compose");
+      break;
+    case "clear-split":
+      state.splitResult = null;
+      paintTabs();
+      render("split");
+      break;
+    case "split-to-compose":
+      splitToCompose();
+      break;
+    case "toggle-param":
+      state.paramPop = state.paramPop === value ? null : value || null;
+      state.opsOpen = false;
+      state.pipeOpen = false;
+      render(state.view);
       break;
     case "toggle-ops":
       state.opsOpen = !state.opsOpen;
@@ -2060,7 +2334,7 @@ function onViewClick(event) {
       break;
     case "toggle-rail":
       state.railOpen = !state.railOpen;
-      render("studio");
+      render(WORK_VIEWS.has(state.view) ? state.view : "studio");
       saveState();
       break;
     case "close-overlays":
@@ -2238,10 +2512,14 @@ function wireEvents() {
       closeStudioOverlays();
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && state.view === "studio") {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && WORK_VIEWS.has(state.view)) {
+      const wanted = state.view === "split" ? "run-split" : state.view === "compose" ? "run-compose" : "run";
+      const run = $(`[data-act="${wanted}"]`);
+      if (!run || run.disabled) return;
       event.preventDefault();
-      const run = $('[data-act="run"]');
-      if (run && !run.disabled) void runPipeline(run);
+      if (wanted === "run-split") void runSplit(run);
+      else if (wanted === "run-compose") void runCompose(run);
+      else void runPipeline(run);
     }
   });
 }

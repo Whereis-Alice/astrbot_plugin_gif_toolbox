@@ -685,13 +685,143 @@ def _caption_font(image: Image.Image, params: Params) -> Any:
     return load_font(base, hint=params.get("font_hint"))
 
 
+_CAPTION_LAYOUTS: tuple[str, ...] = ("inline", "plate", "shade", "band")
+
+
+def _caption_layout(params: Params) -> str:
+    """Resolve the caption backdrop style, tolerating the legacy ``band`` bool.
+
+    Older callers (and saved WebUI presets) only knew ``band: true/false``; that
+    spelling keeps working and maps onto the two extremes of the new scale.
+    """
+
+    raw = params.get("layout")
+    if raw is None or str(raw).strip() == "":
+        return "band" if bool(params.get("band", False)) else "inline"
+    key = str(raw).strip().lower()
+    if key in _CAPTION_LAYOUTS:
+        return key
+    if key in {"true", "1", "yes", "on"}:
+        return "band"
+    if key in {"false", "0", "no", "off", "none"}:
+        return "inline"
+    raise MediaOperationError(
+        "排版只能写 内嵌 / 底板 / 渐隐 / 色带（inline / plate / shade / band）"
+    )
+
+
+def _caption_text_box(
+    probe: ImageDraw.ImageDraw,
+    lines: Sequence[str],
+    font: Any,
+    canvas_size: tuple[int, int],
+    origin_y: int,
+    line_height: int,
+    gap: int,
+    align: str,
+    margin: int,
+) -> tuple[int, int, int, int]:
+    """Bounding box of the drawn text block, padded out into a backdrop plate."""
+
+    width, height = canvas_size
+    text_width = max([probe.textlength(line, font=font) for line in lines] or [0.0])
+    pad_x = max(6, round(line_height * 0.42))
+    pad_y = max(4, round(line_height * 0.24))
+    # Font line metrics reserve room for descenders and diacritics that CJK
+    # glyphs never use, so measure the real ink instead of the nominal block —
+    # otherwise the plate hangs well below the last baseline.
+    last_y = origin_y + (len(lines) - 1) * (line_height + gap)
+    ink_top = probe.textbbox((0, origin_y), lines[0], font=font)[1]
+    ink_bottom = probe.textbbox((0, last_y), lines[-1], font=font)[3]
+    if align == "left":
+        left = margin - pad_x
+    elif align == "right":
+        left = width - margin - text_width - pad_x
+    else:
+        left = (width - text_width) / 2 - pad_x
+    # Keep a hairline of the original frame visible so the plate reads as an
+    # overlay rather than a crop of the artwork.
+    inset = max(0, round(margin * 0.35))
+    return (
+        max(inset, round(left)),
+        max(inset, round(ink_top - pad_y)),
+        min(width - inset, round(left + text_width + pad_x * 2)),
+        min(height - inset, round(ink_bottom + pad_y)),
+    )
+
+
+def _caption_plate(
+    canvas: Image.Image, box: tuple[int, int, int, int], params: Params
+) -> Image.Image:
+    """Rounded solid plate right behind the text — the cleanest "inside" look."""
+
+    color = _rgba_tuple(params.get("plate_color"), (16, 16, 20, 255))
+    opacity = _clamp_int(params.get("plate_opacity"), 70, 0, 100)
+    if opacity <= 0 or box[2] <= box[0] or box[3] <= box[1]:
+        return canvas
+    alpha = round(min(255, color[3]) * opacity / 100)
+    radius = max(6, round((box[3] - box[1]) * 0.26))
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).rounded_rectangle(
+        box, radius=radius, fill=(color[0], color[1], color[2], alpha)
+    )
+    return Image.alpha_composite(canvas, layer)
+
+
+def _caption_shade(
+    canvas: Image.Image,
+    position: str,
+    origin_y: int,
+    block_height: int,
+    margin: int,
+    params: Params,
+) -> Image.Image:
+    """Soft one-directional scrim so text stays legible without a hard edge."""
+
+    color = _rgba_tuple(params.get("plate_color"), (0, 0, 0, 255))
+    opacity = _clamp_int(params.get("plate_opacity"), 62, 0, 100)
+    if opacity <= 0:
+        return canvas
+    peak = round(min(255, color[3]) * opacity / 100)
+    width, height = canvas.size
+    if position.startswith("top"):
+        start = 0
+        end = min(height, origin_y + block_height + margin * 2)
+        span = max(2, end - start)
+        values = [round(peak * (1 - index / (span - 1))) for index in range(span)]
+    elif position.startswith("bottom"):
+        start = max(0, origin_y - margin * 2)
+        end = height
+        span = max(2, end - start)
+        values = [round(peak * index / (span - 1)) for index in range(span)]
+    else:
+        # A tight band around centred text reads as a hard streak, so give the
+        # falloff several extra margins of room on both sides.
+        feather = max(margin * 3, round(block_height * 0.9))
+        start = max(0, origin_y - feather)
+        end = min(height, origin_y + block_height + feather)
+        span = max(2, end - start)
+        centre = (span - 1) / 2
+        values = [
+            round(peak * (1 - abs(index - centre) / centre) ** 1.6)
+            for index in range(span)
+        ]
+    column = Image.new("L", (1, span))
+    column.putdata(values)
+    scrim = Image.new("RGBA", (width, span), (color[0], color[1], color[2], 255))
+    scrim.putalpha(column.resize((width, span)))
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    layer.paste(scrim, (0, start))
+    return Image.alpha_composite(canvas, layer)
+
+
 def _caption(image: Image.Image, params: Params) -> Image.Image:
     rgba = _as_rgba(image)
     text = str(params.get("text") or "").strip()
     if not text:
         raise MediaOperationError("请给出要写的文字")
     position = str(params.get("position") or "bottom")
-    band = bool(params.get("band", False))
+    layout = _caption_layout(params)
     fill = _rgba_tuple(params.get("color"), (255, 255, 255, 255))
     stroke = _rgba_tuple(params.get("stroke_color"), (0, 0, 0, 255))
 
@@ -704,7 +834,9 @@ def _caption(image: Image.Image, params: Params) -> Image.Image:
     gap = max(2, round(line_height * 0.16))
     block_height = line_height * len(lines) + gap * (len(lines) - 1)
 
-    if band and position in {"top", "bottom"}:
+    # "band" is the only layout that grows the canvas; every other layout draws
+    # strictly inside the original frame so animations keep their geometry.
+    if layout == "band" and position in {"top", "bottom"}:
         band_color = _rgba_tuple(params.get("band_color"), (255, 255, 255, 255))
         band_height = block_height + margin * 2
         canvas = Image.new("RGBA", (rgba.width, rgba.height + band_height), band_color)
@@ -730,9 +862,30 @@ def _caption(image: Image.Image, params: Params) -> Image.Image:
         return canvas
 
     origin_y = _text_block_origin(position, rgba.height, block_height, margin)
+    align = _text_align(position)
     canvas = rgba.copy()
-    drawer = ImageDraw.Draw(canvas)
     stroke_width = max(2, round(line_height * 0.09))
+
+    if layout == "plate":
+        box = _caption_text_box(
+            probe,
+            lines,
+            font,
+            rgba.size,
+            origin_y,
+            line_height,
+            gap,
+            align,
+            margin,
+        )
+        canvas = _caption_plate(canvas, box, params)
+        # The plate already carries the contrast; a heavy outline would muddy it.
+        stroke_width = max(1, round(line_height * 0.035))
+    elif layout == "shade":
+        canvas = _caption_shade(canvas, position, origin_y, block_height, margin, params)
+        stroke_width = max(1, round(line_height * 0.05))
+
+    drawer = ImageDraw.Draw(canvas)
     _draw_lines(
         drawer,
         lines,
@@ -744,7 +897,7 @@ def _caption(image: Image.Image, params: Params) -> Image.Image:
         fill,
         stroke,
         stroke_width,
-        align=_text_align(position),
+        align=align,
         margin=margin,
     )
     return canvas

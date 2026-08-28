@@ -1,4 +1,42 @@
-# 更新日志
+## v3.1.5 - 2026-08-29
+
+WebUI 的「批处理」拆成 **拆图 / 合成** 两个独立页签并各自框架级重置；`配字` 补上三种把字压进画面的内嵌排版。
+
+### 变更
+
+- **`batch` 单视图拆成 `split`（拆图）+ `compose`（合成）两个顶栏页签**。旧视图把"动图拆帧 / 长图切格"和
+  "多图合一 / 九宫格"塞在同一屏，左右分栏互相抢宽度，参数区常驻挤压成品预览。现在两页各自完整占屏。
+- **三个工作视图共用同一套外壳**。新增 `wbShell({bar, rail, main, drawer, scrim, extra})` 与
+  `sourceRailHtml(asset, {mode})`，`studio` / `split` / `compose` 复用 `.studio-bar` / `.rail` / `.stage`，
+  顶栏发号施令、素材细栏可收起的规矩三处一致（新增 `WORK_VIEWS` 常量统一判定）。
+- **参数收进顶栏浮层**。新增 `paramPopHtml()` / `paramTriggerHtml()` 与 `state.paramPop`，拆图与合成的参数
+  从常驻侧栏改成点顶栏按钮展开的 `.param-pop`（`max-height: min(58vh, 460px)`，内容少时不留空）。
+- **拆图主区是碎片网格**。`.shard-grid`（`auto-fill minmax(140px, 1fr)`）铺满舞台，每片带顺序角标，
+  顶栏提供「送去合成」（一键把全部碎片按序推进合成）与「清空碎片」。
+- **合成主区是大成品预览 + 底部顺序条**。`.order-strip` 横向滚动，每格有序号角标与左右挪位按钮，
+  支持一键反转 / 清空；素材细栏在合成页切成多选模式（缩略图带选中序号、全选 / 清空）。
+  `runCompose` 不再跳回工作台，结果写进 `state.composeResult` 就地展示。
+- **`Ctrl/⌘ + Enter` 扩展到三个工作视图**，各自触发对应的执行按钮。
+- **`配字` 新增 `layout` 参数，四种排版**：`inline` 内嵌描边（新默认）/ `plate` 圆角底板 /
+  `shade` 渐隐遮罩 / `band` 外挂色带（旧行为）。只有 `band` 会改画布尺寸，其余三种严格画在原尺寸内，
+  动图的几何不会被改。新增 `plate_color` / `plate_opacity` 两个参数（底板与渐隐共用）。
+- **聊天指令 `配字 文字 [位置] [排版]`**。新增 `parsing.CAPTION_LAYOUTS` 中文别名表
+  （内嵌/嵌入/描边/无底/裸字、底板/色块/牌子/标签/圆角、渐隐/柔底/遮罩/渐变、色带/白底/字幕条/外挂/加宽）
+  与 `split_caption_style()`：从尾部逐个剥 token，位置和排版**任意顺序**都认，中间出现的同名词不受影响。
+- **向后兼容**：旧 `band: true/false`（以及 `"true"`/`"0"` 这类字符串）继续可用，自动映射到 `band` / `inline`；
+  `split_caption()` 保留原样，`水印` 仍在用它。
+- 测试从 319 项加到 336 项（新增 `CaptionLayoutTests` 11 项、`split_caption_style` 6 项、
+  WebUI 参数表 1 项），子测试 1141 → 1154。
+
+### 修复
+
+49. **配字底板会贴出画面外**。`_caption_text_box()` 按字体行高（ascent + descent）算竖向范围，
+    但 CJK 字形不用降部，底部实际留了一整段空白；底部位置时 `origin_y + block_height + pad` 直接超过画布高度，
+    被 `min(height, …)` 一夹就变成"底板贴死画面下沿"。改成用 `textbbox` 量真实墨迹上下沿，
+    并留 `margin * 0.35` 的内缩，底板任何位置都能看见一圈原图。
+50. **居中的渐隐遮罩是一道硬边横杠**。中间位置的渐变跨度只有 `block_height + margin * 2`，
+    ~50px 内从 0 冲到峰值再回落，肉眼就是一道横杠。跨度放宽到 `max(margin * 3, block_height * 0.9)` 的羽化，
+    并把线性斜坡改成 `^1.6` 的缓入曲线。
 
 ## v3.1.4 - 2026-08-28
 

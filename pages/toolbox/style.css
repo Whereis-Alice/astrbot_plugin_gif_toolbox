@@ -434,6 +434,9 @@ input.mini { width: 76px; padding: 6px 8px; border-radius: 9px; font-size: 12px;
 .icon-btn.is-busy svg.icon { animation: spin 900ms linear infinite; }
 .icon-btn.is-on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 46%, transparent); background: var(--chip); }
 .icon-btn.danger:hover { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.icon-btn.xs { width: 18px; height: 18px; border-radius: 6px; }
+.icon-btn.xs svg.icon { width: 12px; height: 12px; }
+.icon-btn.xs:disabled { opacity: .3; cursor: default; transform: none; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -1168,6 +1171,19 @@ html[data-dense="1"] .dz-text small { display: none; }
 }
 .bar-div { flex: none; width: 1px; height: 22px; background: var(--border-strong); opacity: .65; }
 
+/* 顶栏最左的分组标签：告诉用户后面那组分段控件在选什么。 */
+.bar-tag {
+  flex: none;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font: 700 9.5px/1.6 var(--font-mono);
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--chip);
+  white-space: nowrap;
+}
+
 .bar-chip {
   display: flex;
   align-items: center;
@@ -1268,6 +1284,37 @@ html[data-dense="1"] .dz-text small { display: none; }
 .pop-hint { font-size: 11px; color: var(--faint); }
 .op-pop > .op-region { flex: 1 1 auto; min-height: 0; }
 .op-pop .op-picker { min-height: 120px; }
+
+/* 拆图 / 合成的参数浮层。和 .op-pop 不同：这里内容多少差别很大（有的算子 1 个参数，
+   有的 6 个），所以只给 max-height 让它按内容收缩，不要固定高度撑出一大片空白。 */
+.param-pop {
+  position: absolute;
+  inset-block-start: calc(100% + 9px);
+  inset-inline-start: 0;
+  width: min(560px, calc(100vw - 60px));
+  max-height: min(58vh, 460px);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-css);
+  box-shadow: var(--shadow), 0 30px 70px -30px rgb(0 0 0 / .7);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  z-index: 30;
+  animation: pop 180ms cubic-bezier(.2, .9, .3, 1);
+  text-align: start;
+}
+.param-pop > .field-hint { flex: none; margin: 0; }
+.param-pop-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 2px;
+}
 
 /* ---- 主体：细素材栏 + 舞台 --------------------------------------------- */
 .studio-body {
@@ -1370,6 +1417,24 @@ html[data-dense="1"] .dz-text small { display: none; }
   overflow: hidden;
 }
 .stage-canvas[data-mode="text"] { align-items: stretch; padding: 0; }
+/* 碎片模式：主区不是"一张画"而是"一堆画"，要铺满并从顶部起排。 */
+.stage-canvas[data-mode="grid"] {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 12px;
+}
+.shard-grid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 2px;
+}
+.shard-grid .thumb { width: auto; }
 .stage-canvas > pre.output { flex: 1 1 auto; margin: 0; max-height: none; border-radius: 16px; overflow: auto; }
 
 .stage-media {
@@ -1461,6 +1526,89 @@ html[data-dense="1"] .dz-text small { display: none; }
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+
+/* ---- 合成的顺序带：横向一条，永远 flex:none，绝不跟成品抢高度 ---------- */
+.order-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 14px 14px;
+  padding: 9px 11px;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background: var(--sunken);
+  min-width: 0;
+}
+.order-strip.is-empty { color: var(--faint); }
+.order-label {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 9.5px/1.6 var(--font-mono);
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.order-label b {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--text);
+}
+.order-hint { font-size: 11.5px; color: var(--faint); min-width: 0; }
+.order-track {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-block-end: 2px;
+  scrollbar-width: thin;
+}
+.order-slot {
+  flex: none;
+  width: 62px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.order-shot {
+  position: relative;
+  display: block;
+  width: 62px;
+  height: 62px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.order-shot > img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.order-shot > svg.icon { position: absolute; inset: 0; margin: auto; color: var(--faint); opacity: .5; }
+.order-no {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  font: 700 9.5px/1 var(--font-mono);
+  font-style: normal;
+  color: var(--accent-ink);
+  background: linear-gradient(120deg, var(--accent), var(--accent-alt));
+  box-shadow: 0 1px 4px rgb(0 0 0 / .4);
+}
+.order-acts { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+.order-strip > .btn { flex: none; }
 
 /* ---- 流水线抽屉：贴着舞台右缘滑出，不遮挡成品的中心区域 ---------------- */
 .pipe-drawer {
@@ -1573,6 +1721,12 @@ html[data-dense="1"] .bar-chip { max-width: 30ch; }
   /* 窄屏时让浮层的包含块退回顶栏的 padding box，宽度天然贴合、绝不撑出横向滚动。 */
   .pop-anchor { position: static; }
   .op-pop { inset-inline: 0; width: auto; height: min(58vh, 460px); max-height: min(58vh, 460px); }
+  .param-pop { inset-inline: 0; width: auto; max-height: min(54vh, 420px); }
+  .order-strip { margin: 0 10px 10px; padding: 7px 9px; gap: 7px; }
+  .order-strip .order-label b { display: none; }
+  .order-slot, .order-shot { width: 52px; }
+  .order-shot { height: 52px; }
+  .shard-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
   .stage-pair { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -2007,6 +2161,11 @@ html[data-dense="1"] .asset-actions .btn { padding-inline: 6px; gap: 4px; }
 html[data-dense="1"] .thumb-remove { width: 22px; height: 22px; inset-block-start: 6px; inset-inline-start: 6px; }
 html[data-dense="1"] .pool { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
 html[data-dense="1"] .frames { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 7px; }
+html[data-dense="1"] .shard-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 7px; }
+html[data-dense="1"] .order-strip { margin: 0 10px 10px; padding: 7px 9px; gap: 7px; border-radius: 11px; }
+html[data-dense="1"] .order-slot, html[data-dense="1"] .order-shot { width: 50px; }
+html[data-dense="1"] .order-shot { height: 50px; }
+html[data-dense="1"] .bar-tag { padding: 3px 7px; letter-spacing: .12em; }
 html[data-dense="1"] .card-gallery { grid-template-columns: repeat(auto-fill, minmax(268px, 1fr)); gap: 12px; }
 html[data-dense="1"] .op-picker { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); }
 html[data-dense="1"] .op-btn { padding: 6px 8px; }

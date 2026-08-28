@@ -69,14 +69,14 @@ from .parsing import (
     parse_scale_spec,
     parse_video_options,
     parse_watermark,
-    split_caption,
+    split_caption_style,
 )
 from .settings import RuntimeSettings, resolve_settings
 from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.1.4"
+PLUGIN_VERSION = "v3.1.5"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
@@ -923,18 +923,20 @@ class GifToolboxPlugin(Star):
     # ------------------------------------------------------------------
     @filter.command("配字", alias={"加字", "字幕", "caption"}, priority=10)
     async def cmd_caption(self, event: AstrMessageEvent) -> AsyncIterator[Any]:
-        """配字 文字内容 [位置] — 位置可写 上/下/中/平铺，默认底部加字幕条。"""
+        """配字 文字内容 [位置] [排版] — 位置写 上/中/下/四角/平铺，排版写 内嵌/底板/渐隐/色带。"""
 
-        text, position = split_caption(self._args(event))
+        text, position, layout = split_caption_style(self._args(event))
         if not text:
-            yield event.plain_result("✎ 想写什么？例如「配字 这就是命 下方」")
+            yield event.plain_result(
+                "✎ 想写什么？例如「配字 这就是命 下方 底板」——排版可选 内嵌 / 底板 / 渐隐 / 色带"
+            )
             event.stop_event()
             return
         settings = self._settings()
         params: dict[str, Any] = {
             "text": text,
             "position": position,
-            "band": position in {"top", "bottom"},
+            "layout": layout,
             "font_hint": settings.char_art_font_path or None,
         }
         async for item in self._effect_command(

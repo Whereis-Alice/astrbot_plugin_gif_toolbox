@@ -356,6 +356,71 @@ class CollageTests(unittest.TestCase):
             collage_images([], self.options, 1, 1)
 
 
+class CaptionLayoutTests(unittest.TestCase):
+    """配字的四种排版：只有「色带」允许改画布尺寸，其余必须内嵌。"""
+
+    def setUp(self) -> None:
+        self.source = Image.new("RGB", (160, 120), (30, 90, 140))
+
+    def _run(self, **params: object) -> Image.Image:
+        payload: dict[str, object] = {"text": "命运的安排"}
+        payload.update(params)
+        return FRAME_EFFECTS["caption"].transform(self.source.copy(), payload)
+
+    def test_inline_is_the_default(self) -> None:
+        self.assertEqual(self._run().size, self.source.size)
+
+    def test_inline_layouts_keep_the_canvas(self) -> None:
+        for layout in ("inline", "plate", "shade"):
+            for position in ("top", "center", "bottom"):
+                with self.subTest(layout=layout, position=position):
+                    result = self._run(layout=layout, position=position)
+                    self.assertEqual(result.size, self.source.size)
+
+    def test_band_grows_the_canvas(self) -> None:
+        for position in ("top", "bottom"):
+            with self.subTest(position=position):
+                result = self._run(layout="band", position=position)
+                self.assertEqual(result.width, self.source.width)
+                self.assertGreater(result.height, self.source.height)
+
+    def test_band_falls_back_to_inline_when_centred(self) -> None:
+        # There is no sensible place to bolt a caption strip onto for 居中.
+        self.assertEqual(self._run(layout="band", position="center").size, self.source.size)
+
+    def test_legacy_band_boolean_still_works(self) -> None:
+        self.assertGreater(self._run(band=True).height, self.source.height)
+        self.assertEqual(self._run(band=False).size, self.source.size)
+
+    def test_layout_aliases_from_the_bool_spelling(self) -> None:
+        self.assertGreater(self._run(layout="true").height, self.source.height)
+        self.assertEqual(self._run(layout="off").size, self.source.size)
+
+    def test_unknown_layout_is_rejected(self) -> None:
+        with self.assertRaises(MediaOperationError):
+            self._run(layout="毛玻璃")
+
+    def test_plate_darkens_behind_the_text(self) -> None:
+        plain = self._run(layout="inline", plate_opacity=0)
+        plated = self._run(layout="plate", plate_color="#000000ff", plate_opacity=100)
+        row = self.source.height - 18
+        plain_row = sum(sum(plain.convert("RGB").getpixel((x, row))) for x in range(160))
+        plate_row = sum(sum(plated.convert("RGB").getpixel((x, row))) for x in range(160))
+        self.assertLess(plate_row, plain_row)
+
+    def test_transparent_plate_draws_no_backdrop(self) -> None:
+        # 底板不透明度 0 只应留下文字本身，画面其余部分要和原图一致。
+        empty = self._run(layout="plate", plate_opacity=0).convert("RGB")
+        self.assertEqual(empty.getpixel((4, 4)), self.source.getpixel((4, 4)))
+        self.assertEqual(empty.size, self.source.size)
+
+    def test_shade_is_strongest_at_the_caption_edge(self) -> None:
+        shaded = self._run(layout="shade", position="bottom", plate_opacity=100).convert("RGB")
+        top_row = sum(sum(shaded.getpixel((x, 2))) for x in range(160))
+        bottom_row = sum(sum(shaded.getpixel((x, 118))) for x in range(160))
+        self.assertLess(bottom_row, top_row)
+
+
 class DewhiteTests(unittest.TestCase):
     """抠白必须只吃背景白，不能顺手把浅色主体一起抹掉。"""
 

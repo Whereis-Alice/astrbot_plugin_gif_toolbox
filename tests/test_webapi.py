@@ -159,6 +159,14 @@ class OpRegistryTests(unittest.TestCase):
         self.assertGreater(coerce_params(spec, {"radius": -999})["radius"], 0)
         self.assertLessEqual(coerce_params(spec, {"radius": 9999})["radius"], param.maximum)
 
+    def test_caption_exposes_every_layout(self) -> None:
+        spec = OPS_BY_KEY["caption"]
+        param = next(item for item in spec.params if item.key == "layout")
+        values = [choice[0] for choice in param.choices]
+        self.assertEqual(values, ["inline", "plate", "shade", "band"])
+        self.assertEqual(param.default, "inline")
+        self.assertNotIn("band", {item.key for item in spec.params})
+
     def test_every_webui_hint_in_the_catalog_resolves(self) -> None:
         aliases = {"speed_up": "speed", "slow_down": "speed"}
         for command in all_commands():

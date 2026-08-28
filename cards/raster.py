@@ -1176,7 +1176,7 @@ def render_card_image(
     theme: Theme | str,
     *,
     prefix: str = "/",
-    version: str = "v3.1.4",
+    version: str = "v3.1.5",
     width: int = CARD_WIDTH,
     columns: int = CARD_COLUMNS,
 ) -> bytes:

@@ -197,6 +197,13 @@ def _choice(*pairs: tuple[str, str]) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
+_CAPTION_LAYOUT_CHOICES = _choice(
+    ("inline", "内嵌描边"),
+    ("plate", "圆角底板"),
+    ("shade", "渐隐遮罩"),
+    ("band", "外挂色带"),
+)
+
 _POSITION_CHOICES = _choice(
     ("bottom", "底部"),
     ("top", "顶部"),
@@ -512,10 +519,13 @@ OPS: tuple[OpSpec, ...] = (
             ParamSpec("text", "文字", "textarea", "", placeholder="想说的话"),
             ParamSpec("position", "位置", "choice", "bottom",
                       choices=_POSITION_CHOICES[:3]),
-            ParamSpec("band", "白底色带", "bool", False),
+            ParamSpec("layout", "排版", "choice", "inline",
+                      choices=_CAPTION_LAYOUT_CHOICES),
             ParamSpec("color", "文字颜色", "color", "#ffffffff"),
             ParamSpec("stroke_color", "描边颜色", "color", "#000000ff"),
             ParamSpec("size_ratio", "字号比例", "float", 0.12, 0.04, 0.4, 0.01),
+            ParamSpec("plate_color", "底板颜色", "color", "#101014ff"),
+            ParamSpec("plate_opacity", "底板不透明度", "int", 70, 0, 100, 1),
         ),
     ),
     OpSpec(

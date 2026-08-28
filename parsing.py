@@ -82,6 +82,28 @@ TEXT_POSITIONS: dict[str, str] = {
     "铺满": "tile",
 }
 
+CAPTION_LAYOUTS: dict[str, str] = {
+    "内嵌": "inline",
+    "嵌入": "inline",
+    "描边": "inline",
+    "无底": "inline",
+    "裸字": "inline",
+    "底板": "plate",
+    "色块": "plate",
+    "牌子": "plate",
+    "标签": "plate",
+    "圆角": "plate",
+    "渐隐": "shade",
+    "柔底": "shade",
+    "遮罩": "shade",
+    "渐变": "shade",
+    "色带": "band",
+    "白底": "band",
+    "字幕条": "band",
+    "外挂": "band",
+    "加宽": "band",
+}
+
 NAMED_COLORS: dict[str, tuple[int, int, int, int]] = {
     "白": (255, 255, 255, 255),
     "白色": (255, 255, 255, 255),
@@ -392,6 +414,46 @@ def split_caption(text: str, default_position: str = "bottom") -> tuple[str, str
     if len(caption) > 200:
         raise MediaOperationError("文字太长了，最多 200 个字符")
     return caption, position
+
+
+def split_caption_style(
+    text: str,
+    default_position: str = "bottom",
+    default_layout: str = "inline",
+) -> tuple[str, str, str]:
+    """Split caption arguments into text, position keyword and layout keyword.
+
+    Trailing tokens are peeled one at a time so users may write the position and
+    the layout in either order (``配字 文字 下方 底板`` == ``配字 文字 底板 下方``).
+    Captions may still legitimately contain words such as 上 or 下 because only
+    trailing tokens are considered.
+    """
+
+    body = clean(text)
+    if not body:
+        raise MediaOperationError("请给出要写的文字")
+    parts = body.split(" ")
+    position = default_position
+    layout = default_layout
+    seen_position = False
+    seen_layout = False
+    while len(parts) > 1:
+        tail = parts[-1]
+        if not seen_position and tail in TEXT_POSITIONS:
+            position = TEXT_POSITIONS[tail]
+            seen_position = True
+        elif not seen_layout and tail in CAPTION_LAYOUTS:
+            layout = CAPTION_LAYOUTS[tail]
+            seen_layout = True
+        else:
+            break
+        parts = parts[:-1]
+    caption = " ".join(parts).strip()
+    if not caption:
+        raise MediaOperationError("请给出要写的文字")
+    if len(caption) > 200:
+        raise MediaOperationError("文字太长了，最多 200 个字符")
+    return caption, position, layout
 
 
 def parse_watermark(text: str) -> tuple[str, str, int]:

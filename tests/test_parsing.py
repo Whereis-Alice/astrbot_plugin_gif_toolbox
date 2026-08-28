@@ -32,6 +32,7 @@ from astrbot_plugin_gif_toolbox.parsing import (
     parse_video_options,
     parse_watermark,
     split_caption,
+    split_caption_style,
 )
 
 
@@ -174,6 +175,32 @@ class ColorAndPositionTests(unittest.TestCase):
     def test_split_caption(self) -> None:
         self.assertEqual(split_caption("你好 顶部"), ("你好", "top"))
         self.assertEqual(split_caption("你好"), ("你好", "bottom"))
+
+    def test_split_caption_style_defaults(self) -> None:
+        self.assertEqual(split_caption_style("你好"), ("你好", "bottom", "inline"))
+
+    def test_split_caption_style_order_agnostic(self) -> None:
+        for text in ("你好 顶部 底板", "你好 底板 顶部"):
+            with self.subTest(text=text):
+                self.assertEqual(split_caption_style(text), ("你好", "top", "plate"))
+
+    def test_split_caption_style_layout_only(self) -> None:
+        self.assertEqual(split_caption_style("你好 渐隐"), ("你好", "bottom", "shade"))
+        self.assertEqual(split_caption_style("你好 色带"), ("你好", "bottom", "band"))
+
+    def test_split_caption_style_keeps_body_words(self) -> None:
+        # A position/layout word in the middle of the caption must stay put.
+        self.assertEqual(
+            split_caption_style("上山 下海 中"), ("上山 下海", "center", "inline")
+        )
+
+    def test_split_caption_style_rejects_empty(self) -> None:
+        with self.assertRaises(MediaOperationError):
+            split_caption_style("   ")
+
+    def test_split_caption_style_rejects_long(self) -> None:
+        with self.assertRaises(MediaOperationError):
+            split_caption_style("字" * 201)
 
 
 class ScaleTests(unittest.TestCase):
