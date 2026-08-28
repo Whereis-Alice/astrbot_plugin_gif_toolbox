@@ -8,11 +8,11 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4`
 
-![version](https://img.shields.io/badge/version-v3.1.3-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.1.4-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
-![tests](https://img.shields.io/badge/tests-300%20passed-3ec78a?style=flat-square)
+![tests](https://img.shields.io/badge/tests-319%20passed-3ec78a?style=flat-square)
 
 </div>
 
@@ -398,11 +398,22 @@ sources.py           素材提取与下载（消息链下钻、SSRF 防护）
 media_ops.py         基础动图操作（变速、裁剪、编解码、视频互转）
 media_effects.py     29 种滤镜 + 帧级操作（回旋、抽帧、补帧、瘦身…）
 char_art.py          ASCII 字符画（图片与文本两种输出）
-cards/               速查卡渲染（themes / template / raster）
+cards/               速查卡渲染（themes / template / raster）+ 品牌 logo 定义
+logo.png             插件图标（AstrBot Dashboard 只认这个路径）
 webapi.py            WebUI 后端（15 条路由、51 个操作、内存素材库）
 pages/toolbox/       WebUI 前端（原生 JS，7 个视图）
-tests/               9 个测试模块、315 项测试
+tests/               9 个测试模块、319 项测试
 ```
+
+## v3.1.4 有什么变化
+
+插件在 AstrBot 里终于有图标了 —— 之前那个 `assets/logo.png` 是给 README 看的，Dashboard 根本不读它。
+
+- **补上 `logo.png`（插件根目录）**。AstrBot 只认这一个死路径，别的位置一律显示空白占位。
+- **图标为 40px 重新设计**，不是把大图缩小：与 README 那版共用同一条品牌渐变和"层叠画框 + 播放头 + 星芒"语汇，
+  但层叠画框减到两层、去掉小尺寸下只剩 1px 的时间轴滑杆、播放头加粗、星芒放大留一颗；底色满幅不透明，
+  元素全部压在内切圆安全区内，被 Dashboard 裁成圆角或圆形都不会切到内容。
+- 构建脚本一次产出两份 logo（透明版给 README、满幅版给 Dashboard），并有测试盯着两份不许走偏。
 
 ## v3.1.3 有什么变化
 

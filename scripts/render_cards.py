@@ -12,7 +12,9 @@ Outputs
 -------
 * `assets/cards/help_<theme>.webp` -- one card per theme, used by the
   `asset` card renderer and by the README preview gallery.
-* `assets/logo.png` -- raster logo for README / plugin market listings.
+* `assets/logo.png` -- transparent raster logo for README / plugin market listings.
+* `logo.png` (plugin root) -- opaque full-bleed app icon.  AstrBot only looks for
+  `<plugin_dir>/logo.png`, so this is the file the dashboard plugin card shows.
 
 Chromium is driven through Playwright.  Because bundled headless-shell builds
 often mismatch the installed Playwright version, an explicit browser binary can
@@ -37,6 +39,7 @@ if str(PLUGIN_ROOT.parent) not in sys.path:
 
 from astrbot_plugin_gif_toolbox.cards import (
     CARD_WIDTH,
+    LOGO_ICON_SVG,
     LOGO_SVG,
     build_card_html,
     resolve_theme,
@@ -45,6 +48,8 @@ from astrbot_plugin_gif_toolbox.cards import (
 
 CARD_DIR = PLUGIN_ROOT / "assets" / "cards"
 LOGO_PNG = PLUGIN_ROOT / "assets" / "logo.png"
+#: AstrBot resolves plugin logos as ``<plugin_dir>/logo.png`` and nothing else.
+ICON_PNG = PLUGIN_ROOT / "logo.png"
 
 TARGET_WIDTH = 1950
 WEBP_QUALITY = 88
@@ -119,8 +124,8 @@ def _encode_webp(png_bytes: bytes, destination: Path, *, target_width: int) -> i
     return destination.stat().st_size
 
 
-def _logo_html(size: int) -> str:
-    svg = LOGO_SVG.strip()
+def _logo_html(svg: str, size: int) -> str:
+    svg = svg.strip()
     return (
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>"
         "html,body{margin:0;padding:0;background:transparent;}"
@@ -178,12 +183,22 @@ async def _render(
                     device_scale_factor=1,
                 )
                 logo_page = await logo_context.new_page()
-                await logo_page.set_content(_logo_html(LOGO_SIZE), wait_until="load")
-                await logo_page.wait_for_timeout(120)
-                shot = await logo_page.screenshot(type="png", omit_background=True)
-                LOGO_PNG.parent.mkdir(parents=True, exist_ok=True)
-                LOGO_PNG.write_bytes(shot)
-                report.append(f"{LOGO_PNG.name}: {len(shot) / 1024:.0f} KiB")
+                targets = (
+                    (LOGO_PNG, LOGO_SVG, True),
+                    (ICON_PNG, LOGO_ICON_SVG, False),
+                )
+                for destination, svg, transparent in targets:
+                    await logo_page.set_content(
+                        _logo_html(svg, LOGO_SIZE), wait_until="load"
+                    )
+                    await logo_page.wait_for_timeout(120)
+                    shot = await logo_page.screenshot(
+                        type="png", omit_background=transparent
+                    )
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    destination.write_bytes(shot)
+                    label = destination.relative_to(PLUGIN_ROOT).as_posix()
+                    report.append(f"{label}: {len(shot) / 1024:.0f} KiB")
                 await logo_context.close()
         finally:
             await browser.close()
@@ -230,7 +245,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=TARGET_WIDTH,
         help="output width in pixels (0 keeps the raw render size)",
     )
-    parser.add_argument("--no-logo", action="store_true", help="skip assets/logo.png")
+    parser.add_argument(
+        "--no-logo", action="store_true", help="skip logo.png / assets/logo.png"
+    )
     args = parser.parse_args(argv)
 
     chromium = args.chromium or _probe_chromium()

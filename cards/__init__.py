@@ -22,6 +22,7 @@ from .raster import render_card_image
 from .template import (
     CARD_COLUMNS,
     CARD_WIDTH,
+    LOGO_ICON_SVG,
     LOGO_SVG,
     MAX_ALIASES,
     REPO_URL,
@@ -67,6 +68,7 @@ __all__ = [
     "CARD_COLUMNS",
     "CARD_WIDTH",
     "DEFAULT_THEME",
+    "LOGO_ICON_SVG",
     "LOGO_SVG",
     "MAX_ALIASES",
     "REPO_URL",

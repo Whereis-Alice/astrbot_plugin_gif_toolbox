@@ -16,6 +16,7 @@ from astrbot_plugin_gif_toolbox.cards import (
     CARD_COLUMNS,
     CARD_WIDTH,
     DEFAULT_THEME,
+    LOGO_ICON_SVG,
     THEMES,
     asset_card_path,
     available_asset_themes,
@@ -201,6 +202,41 @@ class AssetTests(unittest.TestCase):
         self.assertIsNotNone(path)
         assert path is not None
         self.assertEqual(path, asset_card_path(DEFAULT_THEME))
+
+
+class PluginLogoTests(unittest.TestCase):
+    """AstrBot 只认 「<插件目录>/logo.png」，别的位置一律不显示。"""
+
+    #: 与 「astrbot.core.star.star_manager.StarManager.logo_fname」 保持一致。
+    LOGO_FNAME = "logo.png"
+
+    @property
+    def plugin_root(self) -> Path:
+        return Path(__file__).resolve().parents[1]
+
+    def test_dashboard_logo_sits_at_the_plugin_root(self) -> None:
+        logo = self.plugin_root / self.LOGO_FNAME
+        self.assertTrue(logo.is_file(), "缺少插件根目录的 logo.png，Dashboard 会显示空白图标")
+        self.assertGreater(logo.stat().st_size, 4096)
+
+    def test_dashboard_logo_is_a_square_opaque_png(self) -> None:
+        with Image.open(self.plugin_root / self.LOGO_FNAME) as image:
+            self.assertEqual(image.format, "PNG")
+            self.assertEqual(image.width, image.height)
+            self.assertGreaterEqual(image.width, 256)
+            corners = image.convert("RGBA").getchannel("A")
+        # 满幅不透明：Dashboard 自己裁圆角，图标留透明边会显得缩水一圈。
+        self.assertEqual(corners.getextrema(), (255, 255))
+
+    def test_readme_logo_keeps_its_transparent_twin(self) -> None:
+        transparent = self.plugin_root / "assets" / "logo.png"
+        self.assertTrue(transparent.is_file())
+        with Image.open(transparent) as image:
+            self.assertEqual(image.convert("RGBA").getchannel("A").getextrema()[0], 0)
+
+    def test_icon_artwork_is_full_bleed(self) -> None:
+        self.assertIn('viewBox="0 0 512 512"', LOGO_ICON_SVG)
+        self.assertIn('<rect width="512" height="512"', LOGO_ICON_SVG)
 
 
 class VersionDriftTests(unittest.TestCase):

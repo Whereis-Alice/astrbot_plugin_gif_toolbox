@@ -6,8 +6,10 @@ every command is a typographic row, and a three-column footer.
 
 Public API::
 
-    build_card_html(theme, prefix="/", version="v3.1.3") -> str
+    build_card_html(theme, prefix="/", version="v3.1.4") -> str
     LOGO_SVG        # standalone 512x512 logo, also written to assets/logo.svg
+    LOGO_ICON_SVG   # full-bleed 512x512 app icon, baked into the root logo.png that
+                    # AstrBot's dashboard picks up for the plugin card
     CARD_WIDTH      # nominal CSS width; render at scale 2 for retina output
 """
 
@@ -106,6 +108,50 @@ LOGO_MARK = """<svg class="mark" viewBox="0 0 512 512" role="img" aria-label="lo
         fill="#ffffff" fill-opacity=".95"/>
 </svg>"""
 
+
+LOGO_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="GIF Toolbox">
+  <defs>
+    <linearGradient id="icBase" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0cc4e8"/>
+      <stop offset=".42" stop-color="#4de2ff"/>
+      <stop offset="1" stop-color="#9b4dff"/>
+    </linearGradient>
+    <linearGradient id="icSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".3"/>
+      <stop offset=".52" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="icVignette" cx=".5" cy=".5" r=".72">
+      <stop offset=".68" stop-color="#160736" stop-opacity="0"/>
+      <stop offset="1" stop-color="#160736" stop-opacity=".26"/>
+    </radialGradient>
+    <linearGradient id="icCard" x1="0" y1="0" x2=".32" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6f4ff"/>
+    </linearGradient>
+    <linearGradient id="icPlay" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#122350"/>
+      <stop offset="1" stop-color="#6b32bd"/>
+    </linearGradient>
+    <filter id="icDrop" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#071227" flood-opacity=".34"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#icBase)"/>
+  <rect width="512" height="512" fill="url(#icSheen)"/>
+  <rect width="512" height="512" fill="url(#icVignette)"/>
+
+  <g filter="url(#icDrop)">
+    <rect x="96" y="110" width="252" height="196" rx="36" fill="#ffffff" fill-opacity=".3"/>
+    <rect x="96" y="110" width="252" height="196" rx="36" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="7"/>
+    <rect x="138" y="174" width="252" height="196" rx="36" fill="url(#icCard)"/>
+  </g>
+  <path d="M240 230 L240 314 L318 272 Z" fill="url(#icPlay)"/>
+
+  <path d="M378 62 L390 94 L422 106 L390 118 L378 150 L366 118 L334 106 L366 94 Z"
+        fill="#ffffff" fill-opacity=".96"/>
+</svg>
+"""
 
 # --------------------------------------------------------------------------- #
 # Stylesheet
@@ -651,7 +697,7 @@ def build_card_html(
     theme: Theme | str,
     *,
     prefix: str = "/",
-    version: str = "v3.1.3",
+    version: str = "v3.1.4",
     width: int = CARD_WIDTH,
     columns: int = CARD_COLUMNS,
 ) -> str:
@@ -710,6 +756,7 @@ def build_card_html(
 __all__ = [
     "CARD_COLUMNS",
     "CARD_WIDTH",
+    "LOGO_ICON_SVG",
     "LOGO_MARK",
     "LOGO_SVG",
     "REPO_URL",

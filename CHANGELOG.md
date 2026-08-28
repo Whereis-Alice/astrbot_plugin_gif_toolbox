@@ -1,5 +1,30 @@
 # 更新日志
 
+## v3.1.4 - 2026-08-28
+
+补上 AstrBot 插件市场 / 插件管理页真正会读的那个 logo，并把它按小尺寸图标的规矩重画了一遍。
+
+### 变更
+
+- **新增插件图标 `logo.png`（插件根目录）**。AstrBot 的 `StarManager` 只认死路径
+  `<插件目录>/logo.png`（`star_manager.py` 里 `logo_fname = "logo.png"`，元数据里也没有可配置字段），
+  仓库此前只有 `assets/logo.png`，所以 Dashboard 上这个插件一直是空白图标。
+- **图标是为 40px 重新设计的，不是把大图缩小**。新增 `cards.LOGO_ICON_SVG`，与 README 那版共用同一条
+  品牌渐变（`#0cc4e8 → #4de2ff → #9b4dff`）和"层叠画框 + 播放头 + 星芒"的语汇，但按小尺寸取舍：
+  层叠画框从三层减到两层、去掉在 40px 下只剩 1px 的时间轴滑杆、播放头加粗、星芒放大留一颗。
+  底色改为**满幅不透明**（Dashboard 自己裁圆角，留透明边会让图标看起来缩水一圈），
+  同时所有元素压在内切圆安全区内，被裁成圆形头像也不会切到东西。
+- `scripts/render_cards.py` 现在一次输出两个 logo：`assets/logo.png`（透明、给 README）与
+  `logo.png`（满幅不透明、给 Dashboard），`_logo_html()` 改为接受 SVG 参数。
+- 新增 `tests/test_cards.py::PluginLogoTests`：断言根目录 `logo.png` 存在、是正方形、alpha 全 255，
+  且 `assets/logo.png` 仍保留透明边 —— 以后谁把它挪走或渲染串了，测试会直接红。
+
+### 修复
+
+48. **插件在 AstrBot Dashboard 上没有图标**。`logo.png` 放在 `assets/` 下，而 AstrBot 只在插件根目录找
+    这一个文件名，找不到就把 `StarMetadata.logo_path` 留成 `None`，接口返回 `"logo": null`，
+    插件卡片只能显示占位。现在根目录产出真图标，构建脚本负责保持两份同步。
+
 ## v3.1.3 - 2026-08-28
 
 工作台第二次框架级重置：不再是"三列面板平分屏幕"，改成 **顶栏发号施令 / 浮层与抽屉按需出现 / 舞台吃掉全部剩余空间**。
