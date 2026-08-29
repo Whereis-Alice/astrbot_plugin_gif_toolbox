@@ -11,10 +11,13 @@ See LICENSE for the complete license text.
 from __future__ import annotations
 
 import io
+import time
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
 from PIL.Image import DecompressionBombError, DecompressionBombWarning
@@ -37,6 +40,75 @@ class MediaOptions:
     max_frames: int = 160
     gif_max_colors: int = 256
     max_output_bytes: int = 10 * 1024 * 1024
+    #: Total decoded work allowed for one animation, in megapixel-frames
+    #: (width * height * frames / 1e6).  ``max_side`` and ``max_frames`` only
+    #: bound one axis each, but it is their product that decides peak RSS:
+    #: 1280x1280x160 is 262 MPx-frames and needs multiple gigabytes, while a
+    #: typical chat GIF (300x300x30) is 2.7.  This is the single limit that
+    #: stops one message from OOM-killing a small VPS.
+    max_pixel_budget_mpx: float = 32.0
+
+
+# ---------------------------------------------------------------------------
+# cooperative deadlines
+# ---------------------------------------------------------------------------
+
+
+class Deadline:
+    """A wall-clock budget shared by every stage of one media operation."""
+
+    __slots__ = ("expires_at", "label")
+
+    def __init__(self, seconds: float, label: str = "处理") -> None:
+        self.expires_at = time.monotonic() + max(0.1, float(seconds))
+        self.label = label
+
+    def remaining(self) -> float:
+        """Seconds left before this operation has to give up."""
+
+        return max(0.0, self.expires_at - time.monotonic())
+
+    def expired(self) -> bool:
+        return time.monotonic() >= self.expires_at
+
+    def check(self) -> None:
+        if self.expired():
+            raise MediaOperationError(
+                f"{self.label}超出时间预算，已中止（换更小的图 / 更少的帧，"
+                "或调大 timeout_seconds）"
+            )
+
+
+#: Installed by ``render_gate`` around every offloaded render.  Without it a
+#: worker thread keeps burning CPU and RAM long after the caller's
+#: ``asyncio.wait_for`` already reported a timeout, so an impatient user who
+#: retries three times ends up with three live encoders instead of one.
+DEADLINE: ContextVar[Deadline | None] = ContextVar("gif_toolbox_deadline", default=None)
+
+
+def check_deadline() -> None:
+    """Abort the current operation when its shared deadline has passed."""
+
+    deadline = DEADLINE.get()
+    if deadline is not None:
+        deadline.check()
+
+
+def remaining_seconds() -> float | None:
+    """Seconds left in the active deadline, or ``None`` when unbounded."""
+
+    deadline = DEADLINE.get()
+    return None if deadline is None else deadline.remaining()
+
+
+def _size_text(size: int) -> str:
+    """Compact byte size, kept local so this module stays dependency-free."""
+
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.2f}MB"
+    if size >= 1024:
+        return f"{size / 1024:.0f}KB"
+    return f"{size}B"
 
 
 def _open_image(data: bytes) -> Image.Image:
@@ -88,6 +160,67 @@ def _sample_indices(total: int, maximum: int) -> list[int]:
     return sorted({round(index * (total - 1) / (maximum - 1)) for index in range(maximum)})
 
 
+def _fitted_size(size: tuple[int, int], max_side: int) -> tuple[int, int]:
+    """Predict :func:`fit_within` output size without touching pixel data."""
+
+    width, height = max(1, int(size[0])), max(1, int(size[1]))
+    largest = max(width, height)
+    if largest <= max_side:
+        return width, height
+    ratio = max_side / largest
+    return max(1, round(width * ratio)), max(1, round(height * ratio))
+
+
+def pixel_budget_pixels(options: MediaOptions) -> float:
+    """The decode budget expressed in raw pixels."""
+
+    return max(1.0, float(options.max_pixel_budget_mpx)) * 1_000_000.0
+
+
+def _budget_frame_count(pixels_per_frame: int, requested: int, limit: float) -> int:
+    """Frames that fit the budget, never trimming below a usable floor."""
+
+    allowed = int(limit // max(1, pixels_per_frame))
+    if allowed >= requested:
+        return requested
+    # Below the floor a "successful" result would be useless, so let the side
+    # length shrink instead of reducing an animation to a slideshow.
+    floor = min(requested, max(8, requested // 4))
+    return max(1, min(requested, max(allowed, floor)))
+
+
+def plan_decode_budget(
+    size: tuple[int, int],
+    selected: list[int],
+    options: MediaOptions,
+    *,
+    allow_frame_drop: bool = True,
+) -> tuple[list[int], int]:
+    """Trim frames and then side length until the decode fits the pixel budget.
+
+    This runs *before* any pixel is decoded, which is the only place a guard can
+    still help: once 160 frames of 1280x1280 RGBA are resident the process has
+    already committed to ~1 GB and no later ladder can win that back.
+    """
+
+    limit = pixel_budget_pixels(options)
+    width, height = _fitted_size(size, options.max_side)
+    count = len(selected)
+    if allow_frame_drop and count > 1:
+        allowed = _budget_frame_count(width * height, count, limit)
+        if allowed < count:
+            selected = [selected[position] for position in _sample_indices(count, allowed)]
+            count = len(selected)
+    side = options.max_side
+    while count * width * height > limit and side > 16:
+        side = max(16, int(side * 0.8))
+        shrunk = _fitted_size(size, side)
+        if shrunk == (width, height):
+            break
+        width, height = shrunk
+    return selected, side
+
+
 def _animation_frames(
     data: bytes,
     options: MediaOptions,
@@ -104,12 +237,18 @@ def _animation_frames(
             raise MediaOperationError("图片中没有可用帧")
         if any(index < 0 or index >= total for index in selected_indices):
             raise MediaOperationError("动画帧索引超出范围")
+        # Callers that pass explicit indices asked for those exact frames, so
+        # only the side length may be reduced for them.
+        selected_indices, side = plan_decode_budget(
+            image.size, selected_indices, options, allow_frame_drop=indices is None
+        )
         frames: list[Image.Image] = []
         durations: list[int] = []
         for index in selected_indices:
+            check_deadline()
             image.seek(index)
             duration = int(image.info.get("duration", 100) or 100)
-            frames.append(fit_within(image.copy(), options.max_side))
+            frames.append(fit_within(image.copy(), side))
             durations.append(max(20, duration))
         if not frames:
             raise MediaOperationError("图片中没有可用帧")
@@ -131,43 +270,97 @@ def _animation_info(data: bytes) -> tuple[int, bool]:
         image.close()
 
 
-def _gif_palette_frames(
-    frames: list[Image.Image],
-    colors: int,
-) -> tuple[list[Image.Image], int | None]:
-    """Quantize RGBA frames while reserving one GIF palette index for alpha."""
+def _frames_have_alpha(frames: list[Image.Image]) -> bool:
+    """Report whether any frame needs a transparent palette slot.
 
-    rgba_frames = [frame.convert("RGBA") for frame in frames]
-    has_transparency = any(frame.getchannel("A").getextrema()[0] < 255 for frame in rgba_frames)
-    if not has_transparency:
-        return (
-            [
-                frame.convert(
-                    "P",
-                    palette=Image.Palette.ADAPTIVE,
-                    colors=max(2, min(256, colors)),
-                )
-                for frame in rgba_frames
-            ],
-            None,
-        )
+    The previous implementation built ``[frame.convert("RGBA") for frame in frames]``
+    just to answer this one question, which doubled peak RSS for the entire clip
+    before a single byte was encoded.  Reading the alpha band costs one channel
+    image per frame and is released immediately.
+    """
 
-    # GIF has only one binary transparency index. Reserve 255 so visible
-    # colors cannot be mistaken for transparent pixels after quantization.
-    palette_frames: list[Image.Image] = []
-    for frame in rgba_frames:
-        alpha = frame.getchannel("A")
-        rgb = Image.new("RGB", frame.size, (0, 0, 0))
-        rgb.paste(frame, mask=alpha)
-        palette_frame = rgb.convert(
+    for frame in frames:
+        check_deadline()
+        if frame.mode in {"RGBA", "LA", "PA"}:
+            if frame.getchannel("A").getextrema()[0] < 255:
+                return True
+        elif "transparency" in frame.info:
+            return True
+    return False
+
+
+def _palette_frame(frame: Image.Image, colors: int, reserve_alpha: bool) -> Image.Image:
+    """Quantize one RGBA frame for GIF, reserving index 255 for alpha if needed."""
+
+    if not reserve_alpha:
+        return frame.convert(
             "P",
             palette=Image.Palette.ADAPTIVE,
-            colors=max(1, min(255, colors - 1)),
+            colors=max(2, min(256, colors)),
         )
-        transparency_mask = alpha.point(lambda value: 255 if value < 128 else 0)
-        palette_frame.paste(255, mask=transparency_mask)
-        palette_frames.append(palette_frame)
-    return palette_frames, 255
+    # GIF has only one binary transparency index. Reserve 255 so visible
+    # colors cannot be mistaken for transparent pixels after quantization.
+    alpha = frame.getchannel("A")
+    rgb = Image.new("RGB", frame.size, (0, 0, 0))
+    rgb.paste(frame, mask=alpha)
+    palette_frame = rgb.convert(
+        "P",
+        palette=Image.Palette.ADAPTIVE,
+        colors=max(1, min(255, colors - 1)),
+    )
+    palette_frame.paste(255, mask=alpha.point(lambda value: 255 if value < 128 else 0))
+    return palette_frame
+
+
+def _iter_prepared_frames(frames: list[Image.Image], scale: float) -> Iterator[Image.Image]:
+    """Lazily yield RGBA frames at ``scale``, keeping deliberate repeats intact.
+
+    Pillow folds byte-identical consecutive frames into one, which silently
+    breaks effects that repeat a frame on purpose. A two-pixel corner marker is
+    visually negligible but survives palette quantisation more reliably than a
+    single-channel nudge.
+
+    Nothing is collected into a list here. The encoder keeps its own copy of
+    every frame it accepts, so the old "resize into a list, convert into another
+    list, quantize into a third list" pipeline held three full copies of the
+    animation at once for no benefit.
+    """
+
+    previous_bytes: bytes | None = None
+    compare = len(frames) > 1
+    for index, source in enumerate(frames):
+        check_deadline()
+        frame = source
+        if scale != 1.0:
+            frame = frame.resize(
+                (max(1, round(frame.width * scale)), max(1, round(frame.height * scale))),
+                _resample(),
+            )
+        if frame.mode != "RGBA":
+            frame = frame.convert("RGBA")
+        if not compare:
+            yield frame
+            continue
+        frame_bytes = frame.tobytes()
+        if previous_bytes is not None and frame_bytes == previous_bytes:
+            if frame is source:
+                # Never mutate a frame the caller still owns.
+                frame = frame.copy()
+            marker_x = max(0, frame.width - 1)
+            marker_y = max(0, frame.height - 1)
+            red, green, blue, _ = frame.getpixel((marker_x, marker_y))
+            marker = (
+                (red + 97 * index) % 256,
+                (green + 57 * index) % 256,
+                (blue + 23 * index) % 256,
+                255,
+            )
+            frame.putpixel((marker_x, marker_y), marker)
+            if frame.width > 1:
+                frame.putpixel((marker_x - 1, marker_y), marker)
+            frame_bytes = frame.tobytes()
+        previous_bytes = frame_bytes
+        yield frame
 
 
 def _encode_animation_once(
@@ -176,49 +369,52 @@ def _encode_animation_once(
     output_format: str,
     colors: int,
     loop: int = 0,
+    scale: float = 1.0,
 ) -> bytes:
     if not frames:
         raise MediaOperationError("没有可写入的动画帧")
 
-    frames = _prevent_frame_coalescing(frames)
     format_name = output_format.upper()
     if format_name not in {"GIF", "APNG", "WEBP"}:
         format_name = "GIF"
     duration_arg: int | list[int] = durations[0] if len(set(durations)) == 1 else durations
     output = io.BytesIO()
+    prepared = _iter_prepared_frames(frames, scale)
 
     try:
         if format_name == "GIF":
-            palette_frames, transparency = _gif_palette_frames(frames, colors)
-            save_kwargs: dict[str, int | bool | list[Image.Image] | list[int]] = {
+            reserve_alpha = _frames_have_alpha(frames)
+            palette_frames = (_palette_frame(frame, colors, reserve_alpha) for frame in prepared)
+            first = next(palette_frames)
+            save_kwargs: dict[str, Any] = {
                 "save_all": True,
-                "append_images": palette_frames[1:],
+                "append_images": palette_frames,
                 "duration": duration_arg,
                 "loop": max(0, int(loop)),
                 "disposal": 2,
                 "optimize": False,
             }
-            if transparency is not None:
-                save_kwargs["transparency"] = transparency
-            palette_frames[0].save(output, format="GIF", **save_kwargs)
+            if reserve_alpha:
+                save_kwargs["transparency"] = 255
+            first.save(output, format="GIF", **save_kwargs)
         elif format_name == "APNG":
-            rgba_frames = [frame.convert("RGBA") for frame in frames]
-            rgba_frames[0].save(
+            first = next(prepared)
+            first.save(
                 output,
                 format="PNG",
                 save_all=True,
-                append_images=rgba_frames[1:],
+                append_images=prepared,
                 duration=duration_arg,
                 loop=max(0, int(loop)),
                 disposal=2,
             )
         else:
-            rgba_frames = [frame.convert("RGBA") for frame in frames]
-            rgba_frames[0].save(
+            first = next(prepared)
+            first.save(
                 output,
                 format="WEBP",
                 save_all=True,
-                append_images=rgba_frames[1:],
+                append_images=prepared,
                 duration=duration_arg,
                 loop=max(0, int(loop)),
                 lossless=False,
@@ -230,36 +426,19 @@ def _encode_animation_once(
     return output.getvalue()
 
 
-def _prevent_frame_coalescing(frames: list[Image.Image]) -> list[Image.Image]:
-    """Keep requested repeated frames from being folded into one by Pillow."""
+def _encode_budget_scale(frames: list[Image.Image], options: MediaOptions) -> float:
+    """Extra downscale for frame lists that were built in-process.
 
-    if len(frames) < 2:
-        return frames
-    result: list[Image.Image] = []
-    previous_bytes: bytes | None = None
-    for index, source in enumerate(frames):
-        frame = source.convert("RGBA")
-        frame_bytes = frame.tobytes()
-        if previous_bytes is not None and frame_bytes == previous_bytes:
-            frame = frame.copy()
-            marker_x = max(0, frame.width - 1)
-            marker_y = max(0, frame.height - 1)
-            red, green, blue, _ = frame.getpixel((marker_x, marker_y))
-            marker = (
-                (red + 97 * index) % 256,
-                (green + 57 * index) % 256,
-                (blue + 23 * index) % 256,
-                255,
-            )
-            # A two-pixel corner marker is visually negligible but survives
-            # palette quantisation more reliably than a one-channel change.
-            frame.putpixel((marker_x, marker_y), marker)
-            if frame.width > 1:
-                frame.putpixel((marker_x - 1, marker_y), marker)
-            frame_bytes = frame.tobytes()
-        result.append(frame)
-        previous_bytes = frame_bytes
-    return result
+    拼图 / 精灵图 / 多图合成 assemble their own canvases and never pass through
+    the decode guard, so a 20-image collage could still hand the encoder more
+    pixels than the machine can hold.
+    """
+
+    total = sum(frame.width * frame.height for frame in frames)
+    limit = pixel_budget_pixels(options)
+    if total <= limit:
+        return 1.0
+    return max(0.2, (limit / total) ** 0.5)
 
 
 def encode_animation(
@@ -268,41 +447,65 @@ def encode_animation(
     options: MediaOptions,
     output_format: str = "GIF",
     loop: int = 0,
+    *,
+    over_budget: str = "raise",
 ) -> tuple[bytes, bool]:
-    """Encode an animation and make bounded, deterministic reductions when needed."""
+    """Encode an animation and make bounded, deterministic reductions when needed.
+
+    Pass ``over_budget="allow"`` when the caller runs its own size ladder and
+    wants best-effort bytes back (动图瘦身, WebUI 预览). Everyone else gets a
+    clear error instead of an oversized payload the platform would reject.
+    """
 
     if len(frames) != len(durations):
         raise MediaOperationError("动画帧和时长数量不一致")
+    if not frames:
+        raise MediaOperationError("没有可写入的动画帧")
 
-    candidates = (
+    budget_scale = _encode_budget_scale(frames, options)
+    ladder = (
         (1.0, options.gif_max_colors),
         (0.85, min(options.gif_max_colors, 160)),
         (0.70, min(options.gif_max_colors, 96)),
         (0.55, min(options.gif_max_colors, 64)),
+        (0.45, min(options.gif_max_colors, 48)),
     )
     last_result = b""
-    was_reduced = False
-    for scale, colors in candidates:
-        if scale == 1.0:
-            candidate_frames = frames
-        else:
-            candidate_frames = [
-                frame.resize(
-                    (
-                        max(1, round(frame.width * scale)),
-                        max(1, round(frame.height * scale)),
-                    ),
-                    _resample(),
-                )
-                for frame in frames
-            ]
-        result = _encode_animation_once(candidate_frames, durations, output_format, colors, loop)
+    was_reduced = budget_scale < 1.0
+    for scale, colors in ladder:
+        check_deadline()
+        result = _encode_animation_once(
+            frames, durations, output_format, colors, loop, scale * budget_scale
+        )
         last_result = result
         if len(result) <= options.max_output_bytes:
             return result, was_reduced
         was_reduced = True
 
-    return last_result, True
+    # Every quality rung busted the budget. Halving the frame count is the last
+    # lever that still returns something playable.
+    if len(frames) >= 16:
+        check_deadline()
+        keep = _sample_indices(len(frames), max(8, len(frames) // 2))
+        result = _encode_animation_once(
+            [frames[index] for index in keep],
+            [durations[index] for index in keep],
+            output_format,
+            min(options.gif_max_colors, 48),
+            loop,
+            0.45 * budget_scale,
+        )
+        if len(result) <= options.max_output_bytes:
+            return result, True
+        if len(result) < len(last_result):
+            last_result = result
+
+    if over_budget == "allow":
+        return last_result, True
+    raise MediaOperationError(
+        f"已压到 {_size_text(len(last_result))}，仍超过 {_size_text(options.max_output_bytes)} 上限；"
+        "试试更短的动图、更少的帧，或调大 max_output_mb"
+    )
 
 
 def change_gif_speed(

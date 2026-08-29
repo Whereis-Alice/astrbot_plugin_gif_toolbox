@@ -24,7 +24,6 @@ Security notes
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import inspect
 import json
@@ -37,7 +36,7 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import quote
 
-from . import char_art, ffmpeg_ops, media_effects, media_ops
+from . import char_art, ffmpeg_ops, media_effects, media_ops, render_gate
 from .cards import theme_keys, themes_payload
 from .catalog import catalog_payload
 from .media_ops import MediaOperationError, MediaOptions
@@ -1141,6 +1140,9 @@ class ToolboxService:
                 if session.media_format in ANIMATION_FORMATS
                 else None,
                 static_format="PNG",
+                # The size checks below own the fallback decision, so take the
+                # oversized bytes instead of an exception here.
+                over_budget="allow",
             )
         except (MediaOperationError, OSError, ValueError):
             scaled = None
@@ -1182,6 +1184,7 @@ class ToolboxService:
                 if session.media_format in ANIMATION_FORMATS
                 else "GIF",
                 static_format="PNG",
+                over_budget="allow",
             )
         except (MediaOperationError, OSError, ValueError):
             return None
@@ -1217,6 +1220,12 @@ class ToolboxService:
             "ops": [spec.payload() for spec in OPS],
             "ramps": list(char_art.available_ramps()),
             "engine": ffmpeg_ops.state(),
+            # Kept out of "limits" on purpose: that block is all plain ints and the
+            # dashboard renders it as such, while the pixel budget is a float.
+            "render": {
+                **render_gate.state(),
+                "pixel_budget_mpx": settings.max_pixel_budget_mpx,
+            },
             "formats": {
                 "animation": list(ANIMATION_FORMATS),
                 "static": list(STATIC_FORMATS),
@@ -1976,11 +1985,14 @@ class ToolboxWebApi:
 
     @staticmethod
     async def _offload(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        """Run a blocking service call on a worker thread."""
+        """Run one blocking service call on the shared, deadline-aware render pool.
 
-        if kwargs:
-            return await asyncio.to_thread(lambda: func(*args, **kwargs))
-        return await asyncio.to_thread(func, *args)
+        Every WebUI request funnels through here, which is exactly why it must not
+        use the default 32-worker executor: a user clicking preview five times
+        would otherwise start five full-resolution encodes side by side.
+        """
+
+        return await render_gate.run_render(lambda: func(*args, **kwargs))
 
     # -- handlers ---------------------------------------------------------
     async def get_meta(self) -> Any:

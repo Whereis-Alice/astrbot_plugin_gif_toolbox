@@ -31,7 +31,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .media_ops import MediaOperationError, MediaOptions, _format_file_size
+from .media_ops import (
+    MediaOperationError,
+    MediaOptions,
+    _format_file_size,
+    check_deadline,
+    remaining_seconds,
+)
 
 #: Wall-clock ceiling for one ffmpeg invocation, overridable via :func:`configure`.
 DEFAULT_TIMEOUT_SECONDS = 120
@@ -217,10 +223,16 @@ def _invoke(
     available without ffprobe, which imageio does not vendor.
     """
 
+    check_deadline()
     executable = require_executable()
     with _STATE_LOCK:
         limit = _TIMEOUT_SECONDS if timeout is None else timeout
         gate = _GATE
+    # Never outlive the caller: a 120 s ffmpeg run inside a 60 s request is pure
+    # waste, and on a small host it is waste that competes for RAM with the retry.
+    remaining = remaining_seconds()
+    if remaining is not None:
+        limit = max(1.0, min(float(limit), remaining))
     command = [executable, "-hide_banner", "-nostdin", "-loglevel", loglevel, *arguments]
     gate.acquire()
     try:
@@ -232,6 +244,8 @@ def _invoke(
             creationflags=_NO_WINDOW,
         )
     except subprocess.TimeoutExpired as exc:
+        # When the shared budget is what ran out, its message is the useful one.
+        check_deadline()
         raise MediaOperationError(
             f"{label}超时（超过 {int(limit)} 秒），请换更短或更小的素材"
         ) from exc
@@ -395,6 +409,20 @@ def _palette_ladder(colors: int) -> tuple[tuple[float, int], ...]:
     )
 
 
+def _rung_affordable(previous_seconds: float) -> bool:
+    """Whether another ladder rung plausibly fits in the remaining budget.
+
+    The previous rung is the only honest estimate available -- ffmpeg cost scales
+    with pixels and frames, not with anything we can read up front -- and rungs
+    get cheaper as the ladder scales down, so it is a safely pessimistic guess.
+    """
+
+    remaining = remaining_seconds()
+    if remaining is None:
+        return True
+    return remaining > max(2.0, previous_seconds)
+
+
 def optimise_palette(
     data: bytes,
     options: MediaOptions,
@@ -428,11 +456,19 @@ def optimise_palette(
 
     best: bytes | None = None
     best_plan: tuple[float, int] | None = None
+    rung_seconds = 0.0
     with tempfile.TemporaryDirectory(prefix="gif_toolbox_pal_") as directory:
         workdir = Path(directory)
         source = workdir / f"input{suffix}"
         source.write_bytes(data)
         for index, (scale, plan_colors) in enumerate(_palette_ladder(target_colors)):
+            # Two ffmpeg passes per rung, and on a big clip one rung can take
+            # minutes.  Once we hold a usable result, stop climbing rather than
+            # spend the rest of the budget chasing a few more kilobytes.
+            if best is not None and not _rung_affordable(rung_seconds):
+                break
+            check_deadline()
+            started = time.monotonic()
             palette = workdir / f"palette{index}.png"
             output = workdir / f"output{index}.{container}"
             body = _free_scale(scale)
@@ -468,6 +504,7 @@ def optimise_palette(
                 best, best_plan = payload, (scale, plan_colors)
             if len(payload) <= options.max_output_bytes:
                 break
+            rung_seconds = max(rung_seconds, time.monotonic() - started)
 
     if best is None or best_plan is None:
         raise MediaOperationError("调色板重建失败，源文件可能已损坏")
@@ -575,9 +612,14 @@ def video_clip(
 
     best: bytes | None = None
     best_plan: tuple[float, int] | None = None
+    rung_seconds = 0.0
     with tempfile.TemporaryDirectory(prefix="gif_toolbox_clip_") as directory:
         workdir = Path(directory)
         for index, (plan_scale, plan_crf) in enumerate(_video_ladder(container, scale, base_crf)):
+            if best is not None and not _rung_affordable(rung_seconds):
+                break
+            check_deadline()
+            started = time.monotonic()
             output = workdir / f"clip{index}.{container}"
             arguments = [
                 "-y",
@@ -599,6 +641,7 @@ def video_clip(
                 best, best_plan = payload, (plan_scale, plan_crf)
             if len(payload) <= max_output_bytes:
                 break
+            rung_seconds = max(rung_seconds, time.monotonic() - started)
 
     if best is None or best_plan is None:
         raise MediaOperationError("视频剪辑失败，源文件可能无法解码")
@@ -635,6 +678,7 @@ def animation_to_video(
 
     best: bytes | None = None
     best_plan: tuple[float, int] | None = None
+    rung_seconds = 0.0
     with tempfile.TemporaryDirectory(prefix="gif_toolbox_mp4_") as directory:
         workdir = Path(directory)
         source = workdir / f"input{suffix}"
@@ -647,6 +691,10 @@ def animation_to_video(
         detected = round(probe.fps) if probe.fps else 0
         target_fps = max(1, min(50, int(fps) if fps else (detected or 12)))
         for index, (plan_scale, plan_crf) in enumerate(_video_ladder(container, 1.0, base_crf)):
+            if best is not None and not _rung_affordable(rung_seconds):
+                break
+            check_deadline()
+            started = time.monotonic()
             output = workdir / f"output{index}.{container}"
             arguments = [
                 "-y",
@@ -664,6 +712,7 @@ def animation_to_video(
                 best, best_plan = payload, (plan_scale, plan_crf)
             if len(payload) <= budget:
                 break
+            rung_seconds = max(rung_seconds, time.monotonic() - started)
 
     if best is None or best_plan is None:
         raise MediaOperationError("动图转视频失败，源文件可能已损坏")

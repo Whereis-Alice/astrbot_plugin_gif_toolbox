@@ -8,11 +8,11 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4` · `WebM`
 
-![version](https://img.shields.io/badge/version-v3.2.0-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.3.0-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
-![tests](https://img.shields.io/badge/tests-388%20passed-3ec78a?style=flat-square)
+![tests](https://img.shields.io/badge/tests-389%20passed-3ec78a?style=flat-square)
 
 </div>
 
@@ -61,7 +61,7 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 
 装好后重启或热重载插件，发送 `工具箱` 验证。
 
-> **视频转动图 / 动图转视频 / 视频剪辑 / 调色板** 需要可用的 ffmpeg。`requirements.txt` 里的 `imageio[ffmpeg]` 会自带一份（约 84 MB，装依赖时就已经下好了，插件不额外增加磁盘占用），若容器内已有系统 ffmpeg 会优先使用。没有 ffmpeg 时这些指令会自动回落到内存路径或给出明确提示，其余 50 条指令完全不受影响。
+> **视频转动图 / 动图转视频 / 视频剪辑 / 调色板** 需要可用的 ffmpeg。`requirements.txt` 里的 `imageio[ffmpeg]` 会自带一份（约 84 MB，装依赖时就已经下好了，插件不额外增加磁盘占用），插件优先用这份自带的二进制（版本可控），找不到时再退回系统 `PATH` 上的 `ffmpeg`。没有 ffmpeg 时这些指令会自动回落到内存路径或给出明确提示，其余 50 条指令完全不受影响。
 
 ## 快速开始
 
@@ -323,7 +323,7 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 - `调色板` / `视频剪辑` / `视频转动图` 直接回一句需要 ffmpeg 的提示；
 - 其余指令完全不受影响。
 
-二进制按优先级查找：系统 `PATH` 上的 `ffmpeg` → `imageio[ffmpeg]` 自带的那份（装 `requirements.txt` 时就已下好，插件不额外占磁盘）。当前状态在 WebUI 的**关于**页里能直接看到：引擎来源、版本号、单次超时与并发上限。
+二进制按优先级查找：`imageio[ffmpeg]` 自带的那份（装 `requirements.txt` 时就已下好，插件不额外占磁盘）→ 系统 `PATH` 上的 `ffmpeg`。自带优先是有意的——版本行为可预期，不会因为宿主机换了个 ffmpeg 就变味。当前状态在 WebUI 的**关于**页里能直接看到：引擎来源、版本号、单次超时与并发上限。
 
 ### 相关配置
 
@@ -361,7 +361,7 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 
 ## 配置
 
-在 Dashboard 的插件配置面板里改，共 35 项。
+在 Dashboard 的插件配置面板里改，共 37 项。
 
 | 配置项 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
@@ -371,6 +371,8 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 | `max_side` | int | `1280` | 画面最长边上限（像素）；输入会先等比缩放到这个尺寸内再处理。 |
 | `max_frames` | int | `160` | 动图帧数上限；超长动图会被截断，数值越大越吃内存。 |
 | `gif_max_colors` | int | `256` | GIF 调色板颜色数；8~256，越小体积越省、色带越明显。 |
+| `max_pixel_budget_mpx` | float | `32` | 单次处理的像素总预算（百万像素·帧 = 宽 × 高 × 帧数 ÷ 100 万）。真正决定内存峰值的闸门：超预算先自动抽帧、再自动降边长。32 ≈ 640×640×80（实测峰值约 240 MB）；内存 ≤2 GB 的机器建议降到 12~16。 |
+| `render_max_concurrency` | int | `1` | 进程内 Pillow 渲染的并发上限（1–8），多出来的排队。1 最省内存；ffmpeg 另有独立并发设置。 |
 | `max_forward_parts` | int | `40` | 合并转发最多携带的图片数；用于「动图分解」「切图」等一次产出多张图的指令。 |
 | `max_multi_images` | int | `20` | 多图指令最多接收的图片数；用于「多图合成」「拼图」。 |
 | `default_speed_factor` | float | `2` | 「加速 / 减速」默认倍率；不带参数时使用的倍率。 |
@@ -409,6 +411,8 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 | 输出上限 | 10 MB |
 | 最长边 | 1280 px |
 | 最大帧数 | 160 |
+| 像素预算 | 32 MPx·帧 |
+| 进程内渲染并发 | 1 |
 | 处理超时 | 60 s |
 | 合并转发图片数 | 40 |
 | 多图指令图片数 | 20 |
@@ -419,6 +423,42 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 | ffmpeg 并发子进程 | 2 |
 | 视频剪辑最长输出 | 15 s |
 
+## 内存护栏
+
+小机器是常态，所以 v3.3.0 把「内存峰值」当成一等约束来管，而不是出事再压缩。三道闸：
+
+**① 像素预算（`max_pixel_budget_mpx`）**——`max_side` 和 `max_frames` 各自设限，乘起来却没人管，
+1280×1280×160 这种组合完全合法却会吃掉数 GB。现在真正的闸门是两者的乘积：超预算时先抽帧（保时长、保首末帧），
+仍超就等比降边长，并在结果里说明降了什么。默认 32 MPx·帧 ≈ 640×640×80。
+
+**② 流式编码**——以前是「先把全部帧复制成一份新列表，再交给 Pillow 编码」，等于同一时刻堆两份 RGBA。
+现在缩放 / 转 RGBA / 去重都在一个生成器里一趟做完，编码器边取边写。
+
+**③ 渲染闸（`render_max_concurrency`）**——`asyncio.to_thread` 用的是 32 个 worker 的共享线程池，
+群里五个人同时发指令就是五份全分辨率编码并存。现在走专用线程池 + 信号量，默认**同时只跑一个**，其余排队。
+线程杀不掉，所以顺带给每个任务挂了一个共享 deadline（略小于 `timeout_seconds`）：
+调用方超时的同时 worker 自己中止，避免用户不耐烦重试三次、后台却真跑着三个编码器。
+
+### 实测数据
+
+Debian 12 / 2 核 / 1.6 GB 内存 / Python 3.12.13 / Pillow 12.2.0，把进程放进 `systemd-run --scope
+-p MemoryMax=900M` 里跑，峰值读该 cgroup 的 `memory.peak`：
+
+| 样本 | v3.2.0 | v3.3.0 |
+| --- | --- | --- |
+| 640×640×80 GIF（27 MB），关掉像素预算 | 461 MB / 1.87 s | **291 MB** / 1.28 s |
+| 640×640×80 GIF（27 MB），默认预算 32 | 461 MB / 1.87 s | **241 MB** / 1.27 s |
+| 1280×1280×160 GIF（342 MB），默认预算 32 | **被 OOM killer 杀掉**（撞满 900 MB 上限） | 完成：降到 819×819 / 40 帧，780 MB / 2.0 s |
+
+第一行只开流式编码、不开像素预算，用来单独看编码路径本身的收益（−37%）；第二行是默认配置的实际效果（−48%）。
+第三行是原先最危险的组合：同一个 342 MB 的输入，旧版在 900 MB 的 cgroup 上限里直接被内核杀掉
+（`oom-kill ... anon-rss:897612kB`），新版把它压到预算内跑完，并在回复里说明「已降到 819×819 / 40 帧」。
+
+ffmpeg 路径不受①②影响（它本来就是流式、且峰值在子进程里），但同样受 deadline 约束：
+子进程超时取 `ffmpeg_timeout_seconds` 与「本次剩余预算」的较小值，多档降质阶梯也会在时间不够时停在已有结果上。
+
+> 内存 ≤2 GB 的宿主机建议：`max_pixel_budget_mpx` 降到 `12`~`16`，`render_max_concurrency` 保持 `1`。
+
 ## 常见问题
 
 **发了图但没反应？**
@@ -426,6 +466,14 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 
 **提示体积超限？**
 调大 `max_input_mb` / `max_output_mb`，或先用 `动图瘦身`、`抽帧`、`缩放` 减负。
+
+**提示「已按像素预算抽帧 / 降到 …」？**
+素材的 宽 × 高 × 帧数 超过了 `max_pixel_budget_mpx`。这是内存护栏而不是体积限制 —— 想要原尺寸就调大它，
+但请先确认机器有那么多内存可用（预算翻倍 ≈ 峰值翻倍）。
+
+**提示「超出时间预算，已中止」？**
+单次任务用完了 `timeout_seconds`。和以前的静默超时不同，现在 worker 会自己停下来把内存还回去，
+所以重试是安全的 —— 但更省事的做法是换小一点的素材，或调大 `timeout_seconds`。
 
 **加速后动图变卡？**
 GIF 单帧时长有 10ms 下限，高倍加速只能靠丢帧。保持 `speed_allow_frame_drop` 开启即可。
@@ -455,19 +503,40 @@ python astrbot_plugin_gif_toolbox/scripts/render_cards.py
 ```
 main.py              指令入口与编排（54 个 handler，统一走 _run 驱动）
 catalog.py           指令清单（单一事实来源，指令表/速查卡/WebUI 共用）
-settings.py          配置解析（35 项 → RuntimeSettings）
+settings.py          配置解析（37 项 → RuntimeSettings）
 parsing.py           中文参数解析（倍率、尺寸、边距、帧选择、颜色…）
 sources.py           素材提取与下载（消息链下钻、SSRF 防护）
-media_ops.py         基础动图操作（变速、裁剪、编解码、视频互转）
+media_ops.py         基础动图操作（变速、裁剪、流式编解码、像素预算、deadline）
 media_effects.py     29 种滤镜 + 帧级操作（回旋、抽帧、补帧、瘦身…）
+render_gate.py       进程内渲染闸（专用线程池 + 信号量 + 共享 deadline）
 ffmpeg_ops.py        ffmpeg 子进程层（全局调色板、视频剪辑、转视频；带超时与并发闸）
 char_art.py          ASCII 字符画（图片与文本两种输出）
 cards/               速查卡渲染（themes / template / raster）+ 品牌 logo 定义
 logo.png             插件图标（AstrBot Dashboard 只认这个路径）
 webapi.py            WebUI 后端（15 条路由、52 个操作、内存素材库）
 pages/toolbox/       WebUI 前端（原生 JS，8 个视图）
-tests/               10 个测试模块、388 项测试
+tests/               10 个测试模块、389 项测试
 ```
+
+## v3.3.0 有什么变化
+
+一轮内存与超时的根因修复。起因是在一台 2 核 / 1.6 GB 的 VPS 上实测：一个 640×640×80 的 GIF，
+`encode_animation` 的 cgroup `memory.peak` 就有 **461 MB**；而 1280×1280×160 在默认上限
+（`max_side` 1280、`max_frames` 160）里完全合法，放进 900 MB 的 cgroup 直接被 OOM killer 杀掉。
+所以问题不在"压缩得不够狠"，在于两个上限的乘积没人管。完整实测数据见上面的 [内存护栏](#内存护栏)。
+
+- **新增像素预算 `max_pixel_budget_mpx`（默认 32）**。宽 × 高 × 帧数 ÷ 100 万超过预算时，先抽帧（保时长与首末帧）
+  再等比降边长，并把降了什么写进回复。这才是决定峰值的那个闸门。
+- **编码改成流式**。原先 `_gif_palette_frames` / `_prevent_frame_coalescing` 会把全部帧复制成第二份列表，
+  同一时刻堆两份 RGBA；现在缩放、转 RGBA、重复帧标记合并进一个生成器，Pillow 边取边写。
+  同一样本 cgroup `memory.peak` **461 MB → 291 MB**（叠加像素预算后 **241 MB**）。
+- **新增渲染闸 `render_gate.py` 与 `render_max_concurrency`（默认 1）**。16 处重活从 `asyncio.to_thread`
+  （共享 32 worker 线程池）换到专用线程池 + 信号量，多人同时用会排队而不是并存。WebUI 的所有操作走同一个闸。
+- **超时终于真的会停下来**。线程无法取消，以前调用方 `wait_for` 报超时、后台编码器还在跑，重试一次就叠一份。
+  现在每个任务带一个共享 deadline（`timeout_seconds` 的 92%，通过 `ContextVar` 传进 worker），
+  解帧、逐帧滤镜、编码阶梯、ffmpeg 子进程都会检查它并主动中止。ffmpeg 的单次超时也会取「配置值」与「剩余预算」的较小值。
+- **降质阶梯多一档**，并在最后补一次抽帧兜底（原先五档跑完仍超预算就直接报错）。
+- 文档修正：ffmpeg 二进制的查找顺序是「`imageio` 自带 → 系统 `PATH`」，之前 README 写反了。
 
 ## v3.2.0 有什么变化
 

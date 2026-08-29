@@ -297,6 +297,7 @@ class MetaTests(unittest.TestCase):
                 "ops",
                 "ramps",
                 "engine",
+                "render",
                 "formats",
                 "limits",
                 "defaults",
@@ -308,6 +309,13 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(len(meta["ops"]), EXPECTED_OPS)
         self.assertEqual(meta["theme_keys"], list(cards.theme_keys()))
         self.assertEqual(meta["catalog"]["command_count"], len(all_commands()))
+
+    def test_render_gate_state_is_reported(self) -> None:
+        render = self.service.meta()["render"]
+        self.assertGreaterEqual(render["max_concurrency"], 1)
+        self.assertGreater(render["pixel_budget_mpx"], 0)
+        self.assertGreater(render["timeout_seconds"], 0)
+        self.assertLess(render["worker_deadline_seconds"], render["timeout_seconds"])
 
     def test_limits_are_positive_integers(self) -> None:
         for name, value in self.service.meta()["limits"].items():

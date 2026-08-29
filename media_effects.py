@@ -33,6 +33,7 @@ from .media_ops import (
     _invert_rgba,
     _mirror_half,
     _resample,
+    check_deadline,
     encode_animation,
     fit_within,
 )
@@ -1084,6 +1085,7 @@ def apply_frame_effect(
     *,
     output_format: str | None = None,
     static_format: str | None = None,
+    over_budget: str = "raise",
 ) -> tuple[bytes, str]:
     """Run a registered per-frame effect over static images or every animation frame."""
 
@@ -1095,6 +1097,9 @@ def apply_frame_effect(
     total = len(frames)
     processed: list[Image.Image] = []
     for index, frame in enumerate(frames):
+        # Per frame, not per call: a 200-frame effect is where the budget actually
+        # goes, and stopping at frame 40 keeps 160 frames of RGBA unallocated.
+        check_deadline()
         frame_params = dict(params or {})
         frame_params.setdefault("max_side", options.max_side)
         frame_params["_index"] = index
@@ -1104,7 +1109,9 @@ def apply_frame_effect(
 
     if animated:
         target = (output_format or "GIF").upper()
-        payload, reduced = encode_animation(processed, durations, options, target)
+        payload, reduced = encode_animation(
+            processed, durations, options, target, over_budget=over_budget
+        )
         note = "，已自动压缩" if reduced else ""
         return payload, f"✅ {spec.label}完成（{total} 帧，{target}，{_format_file_size(len(payload))}{note}）"
 
@@ -1304,7 +1311,11 @@ def shrink_animation(
             gif_max_colors=colors,
             max_output_bytes=target_bytes,
         )
-        payload, _ = encode_animation(plan_frames, plan_durations, budget, output_format.upper())
+        # This function *is* the size ladder, so it wants best-effort bytes back
+        # rather than an error on the rungs that overshoot.
+        payload, _ = encode_animation(
+            plan_frames, plan_durations, budget, output_format.upper(), over_budget="allow"
+        )
         if best is None or len(payload) < len(best):
             best, best_plan = payload, (scale, colors, step)
         if len(payload) <= target_bytes:

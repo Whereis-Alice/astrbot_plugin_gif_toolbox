@@ -28,7 +28,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 from PIL import Image as PILImage
 
-from . import catalog, char_art, ffmpeg_ops, media_effects
+from . import catalog, char_art, ffmpeg_ops, media_effects, render_gate
 from .cards import (
     asset_card_path,
     build_card_html,
@@ -79,7 +79,7 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.2.0"
+PLUGIN_VERSION = "v3.3.0"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
@@ -161,6 +161,7 @@ class GifToolboxPlugin(Star):
 
     async def terminate(self) -> None:
         self._service.store.clear()
+        render_gate.shutdown()
         self._prune_temp(force=True)
 
     # ------------------------------------------------------------------
@@ -175,6 +176,12 @@ class GifToolboxPlugin(Star):
             enabled=settings.ffmpeg_enabled,
             max_concurrency=settings.ffmpeg_max_concurrency,
             timeout_seconds=settings.ffmpeg_timeout_seconds,
+        )
+        # Same story for the in-process render pool: one slot by default so a
+        # busy group queues instead of stacking full-resolution encodes.
+        render_gate.configure(
+            max_concurrency=settings.render_max_concurrency,
+            timeout_seconds=settings.timeout_seconds,
         )
         return settings
 
@@ -356,7 +363,7 @@ class GifToolboxPlugin(Star):
 
         settings = self._settings()
         data = await self._load_image(settings, event)
-        result, note = await asyncio.to_thread(
+        result, note = await render_gate.run_render(
             media_effects.apply_frame_effect,
             data,
             effect,
@@ -397,7 +404,7 @@ class GifToolboxPlugin(Star):
         data = await self._load_image(settings, event)
         if pass_output_format:
             kwargs.setdefault("output_format", self._animation_target(data, settings))
-        result, note = await asyncio.to_thread(
+        result, note = await render_gate.run_render(
             func, data, settings.media_options(), *args, **kwargs
         )
         return self._image_result(event, note, result)
@@ -472,7 +479,7 @@ class GifToolboxPlugin(Star):
     async def _speed(self, event: AstrMessageEvent, factor: float) -> Any:
         settings = self._settings()
         data = await self._load_image(settings, event)
-        result, note = await asyncio.to_thread(
+        result, note = await render_gate.run_render(
             change_gif_speed,
             data,
             factor,
@@ -658,7 +665,7 @@ class GifToolboxPlugin(Star):
                     f"一次最多导出 {settings.max_forward_parts} 帧，"
                     f"当前选中 {len(indices)} 帧，试试「动图分解 1-{settings.max_forward_parts}」"
                 )
-            frames = await asyncio.to_thread(
+            frames = await render_gate.run_render(
                 decompose_animation, data, settings.media_options(), indices
             )
             return self._forward_result(event, "第", frames)
@@ -694,7 +701,7 @@ class GifToolboxPlugin(Star):
                 args, settings.palette_default_dither
             )
             data = await self._load_image(settings, event)
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 ffmpeg_ops.optimise_palette,
                 data,
                 settings.media_options(),
@@ -842,7 +849,7 @@ class GifToolboxPlugin(Star):
 
         async def worker() -> Any:
             data = await self._load_image(settings, event)
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 age_image, data, times, settings.media_options()
             )
             return self._image_result(event, note, result)
@@ -1034,7 +1041,7 @@ class GifToolboxPlugin(Star):
             settings = self._settings()
             options = self._char_art_options(args, settings)
             data = await self._load_image(settings, event)
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 char_art.character_art,
                 data,
                 settings.media_options(),
@@ -1062,7 +1069,7 @@ class GifToolboxPlugin(Star):
             settings = self._settings()
             options = self._char_art_options(args, settings)
             data = await self._load_image(settings, event)
-            text = await asyncio.to_thread(
+            text = await render_gate.run_render(
                 char_art.character_text,
                 data,
                 settings.media_options(),
@@ -1090,7 +1097,7 @@ class GifToolboxPlugin(Star):
             settings = self._settings()
             duration = parse_duration_ms(args, settings.default_frame_duration_ms)
             data = await self._load_image(settings, event)
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 make_single_image_gif,
                 data,
                 duration,
@@ -1116,7 +1123,7 @@ class GifToolboxPlugin(Star):
             duration = parse_duration_ms(args, settings.default_frame_duration_ms)
             margins = parse_margins(args)
             data = await self._load_image(settings, event)
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 sprite_sheet_to_animation,
                 data,
                 rows,
@@ -1145,7 +1152,7 @@ class GifToolboxPlugin(Star):
             images = await self._resolver(settings).load_all_images(event)
             if len(images) < 2:
                 raise MediaOperationError("至少要两张图，把它们放在同一条消息里再发一次")
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 multi_image_to_gif, images, duration, settings.media_options()
             )
             return self._image_result(event, note, result)
@@ -1167,7 +1174,7 @@ class GifToolboxPlugin(Star):
             if len(images) < 2:
                 raise MediaOperationError("至少要两张图才拼得起来")
             rows, columns, gap = parse_collage_layout(args, len(images))
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 media_effects.collage_images,
                 images,
                 settings.media_options(),
@@ -1196,7 +1203,7 @@ class GifToolboxPlugin(Star):
                     f"一次最多切 {settings.max_forward_parts} 块，{rows}×{columns} 太多了"
                 )
             data = await self._load_image(settings, event)
-            parts = await asyncio.to_thread(
+            parts = await render_gate.run_render(
                 crop_grid,
                 data,
                 rows,
@@ -1244,7 +1251,7 @@ class GifToolboxPlugin(Star):
             )
             path, temporary = await self._resolver(settings).load_video_path(event)
             try:
-                result, note = await asyncio.to_thread(
+                result, note = await render_gate.run_render(
                     video_to_animation,
                     path,
                     start,
@@ -1279,7 +1286,7 @@ class GifToolboxPlugin(Star):
             container, rest = parse_video_container(args, settings.video_clip_format)
             fps = parse_bounded_int(rest, 0, 0, 60) or None
             data = await self._load_image(settings, event)
-            result, note = await asyncio.to_thread(
+            result, note = await render_gate.run_render(
                 media_effects.animation_to_video,
                 data,
                 settings.media_options(),
@@ -1313,7 +1320,7 @@ class GifToolboxPlugin(Star):
             )
             path, temporary = await self._resolver(settings).load_video_path(event)
             try:
-                result, note = await asyncio.to_thread(
+                result, note = await render_gate.run_render(
                     ffmpeg_ops.video_clip,
                     path,
                     start=start,

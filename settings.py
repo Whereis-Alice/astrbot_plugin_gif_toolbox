@@ -18,6 +18,10 @@ DEFAULT_TIMEOUT_SECONDS = 60
 DEFAULT_MAX_OUTPUT_MB = 10.0
 DEFAULT_MAX_FORWARD_PARTS = 40
 DEFAULT_MAX_MULTI_IMAGES = 20
+#: 640x640x80 frames is 32.8 MPx-frames and already peaks around 200 MB.
+DEFAULT_PIXEL_BUDGET_MPX = 32.0
+#: One in-process render at a time; ffmpeg has its own separate gate.
+DEFAULT_RENDER_CONCURRENCY = 1
 
 
 def config_value(config: Mapping[str, Any] | Any, key: str, default: Any) -> Any:
@@ -91,6 +95,8 @@ class RuntimeSettings:
     max_side: int
     max_frames: int
     gif_max_colors: int
+    max_pixel_budget_mpx: float
+    render_max_concurrency: int
     max_output_bytes: int
     max_forward_parts: int
     max_multi_images: int
@@ -130,6 +136,7 @@ class RuntimeSettings:
             max_frames=self.max_frames,
             gif_max_colors=self.gif_max_colors,
             max_output_bytes=self.max_output_bytes,
+            max_pixel_budget_mpx=self.max_pixel_budget_mpx,
         )
 
 
@@ -161,6 +168,18 @@ def resolve_settings(config: Mapping[str, Any] | Any, theme_keys: tuple[str, ...
         max_side=as_int(config_value(config, "max_side", 1280), 1280, 64, 4096),
         max_frames=as_int(config_value(config, "max_frames", 160), 160, 2, 600),
         gif_max_colors=as_int(config_value(config, "gif_max_colors", 256), 256, 8, 256),
+        max_pixel_budget_mpx=as_float(
+            config_value(config, "max_pixel_budget_mpx", DEFAULT_PIXEL_BUDGET_MPX),
+            DEFAULT_PIXEL_BUDGET_MPX,
+            4.0,
+            512.0,
+        ),
+        render_max_concurrency=as_int(
+            config_value(config, "render_max_concurrency", DEFAULT_RENDER_CONCURRENCY),
+            DEFAULT_RENDER_CONCURRENCY,
+            1,
+            8,
+        ),
         max_output_bytes=int(max_output_mb * 1024 * 1024),
         max_forward_parts=as_int(
             config_value(config, "max_forward_parts", DEFAULT_MAX_FORWARD_PARTS),

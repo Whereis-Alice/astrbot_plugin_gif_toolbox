@@ -6,7 +6,7 @@ every command is a typographic row, and a three-column footer.
 
 Public API::
 
-    build_card_html(theme, prefix="/", version="v3.2.0") -> str
+    build_card_html(theme, prefix="/", version="v3.3.0") -> str
     LOGO_SVG        # standalone 512x512 logo, also written to assets/logo.svg
     LOGO_ICON_SVG   # full-bleed 512x512 app icon, baked into the root logo.png that
                     # AstrBot's dashboard picks up for the plugin card
@@ -697,7 +697,7 @@ def build_card_html(
     theme: Theme | str,
     *,
     prefix: str = "/",
-    version: str = "v3.2.0",
+    version: str = "v3.3.0",
     width: int = CARD_WIDTH,
     columns: int = CARD_COLUMNS,
 ) -> str:

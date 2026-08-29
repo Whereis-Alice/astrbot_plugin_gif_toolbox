@@ -1570,6 +1570,9 @@ RENDERERS.about = () => {
   const stats = state.sessionStats || meta.session;
   const limits = meta.limits;
   const engine = meta.engine || { available: false, version: "", executable: "", timeout_seconds: 0, max_concurrency: 0 };
+  const render = meta.render || { max_concurrency: 1, timeout_seconds: 0, worker_deadline_seconds: 0, pixel_budget_mpx: 0 };
+  // 32 MPx·帧 ≈ 640×640×80。给一个具体的等价尺寸比裸数字好懂得多。
+  const budgetSide = Math.round(Math.sqrt((render.pixel_budget_mpx * 1e6) / Math.max(1, limits.max_frames / 2)) / 8) * 8;
   const repo = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox";
 
   return `<div class="viewbar">
@@ -1621,6 +1624,20 @@ RENDERERS.about = () => {
           <dt>并发上限</dt><dd>${engine.max_concurrency} 个子进程</dd>
         </dl>
         <div class="note">${icon("info")}<span>调色板、动图转视频、视频剪辑会交给 ffmpeg 子进程处理：峰值内存留在子进程里，机器人本体几乎不涨。没有 ffmpeg 时这些操作会自动回落到内存路径或直接提示。</span></div>
+        </div>
+      </div>
+
+      <div class="panel"><div class="panel-head"><div><span class="eyebrow">Memory</span><h2>内存护栏</h2></div>
+          <div class="head-actions"><span class="badge accent">${render.max_concurrency} 并发</span></div>
+        </div>
+        <div class="panel-body"><dl class="kv">
+          <dt>像素预算</dt><dd>${render.pixel_budget_mpx} MPx·帧</dd>
+          <dt>约等于</dt><dd>${budgetSide}×${budgetSide} × ${Math.round(limits.max_frames / 2)} 帧</dd>
+          <dt>渲染并发</dt><dd>${render.max_concurrency} 个任务（其余排队）</dd>
+          <dt>处理超时</dt><dd>${esc(fmtDuration(render.timeout_seconds))}</dd>
+          <dt>自中止阈值</dt><dd>${esc(fmtDuration(render.worker_deadline_seconds))}</dd>
+        </dl>
+        <div class="note">${icon("info")}<span>真正决定内存峰值的是 宽 × 高 × 帧数，不是任何单项上限。超出预算时会先抽帧、再等比降边长，并在结果里说明。超时由 worker 自己检查后中止，不会出现「已提示超时、后台还在算」。</span></div>
         </div>
       </div>
 

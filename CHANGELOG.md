@@ -1,3 +1,44 @@
+## v3.3.0 - 2026-08-29
+
+内存与超时的根因修复，没有新指令。起因是在一台 2 核 / 1.6 GB 的 VPS 上用 cgroup `memory.peak` 实测：
+一个 640×640×80 的 GIF，`encode_animation` 峰值就有 **461 MB**；而 1280×1280×160 在默认配置
+（`max_side` 1280 / `max_frames` 160）里完全合法，放进 `MemoryMax=900M` 的 scope 会被内核直接 OOM 杀掉。
+两个上限各自合理，乘起来没人管，这才是真正的问题。
+
+### 变更
+
+- **新增像素预算 `max_pixel_budget_mpx`（默认 32，范围 4–512）**。`plan_decode_budget()` 在解帧前就算出
+    宽 × 高 × 帧数 ÷ 100 万，超预算时先抽帧（`_budget_frame_count()`，保时长与首末帧）再等比降边长
+    （`_fitted_size()`），并把降了什么写进回复。32 MPx·帧 ≈ 640×640×80。
+- **编码改成流式**。删掉 `_gif_palette_frames()` 与 `_prevent_frame_coalescing()` —— 这两个都会把整份帧列表
+    复制成第二份，同一时刻堆两份 RGBA。换成 `_iter_prepared_frames()` 生成器：缩放、转 RGBA、重复帧标记
+    合并成一趟，`frame is source` 时才 copy，`_encode_animation_once()` 三个分支都改成
+    `next(gen)` + `append_images=generator`，Pillow 边取边写。同一样本 cgroup `memory.peak`
+    **461 MB → 291 MB**（−37%，且耗时 1.87 s → 1.28 s）；叠加像素预算后 **241 MB**（−48%）。
+    原先会被 OOM 杀掉的 1280×1280×160（342 MB 输入）现在能在 900 MB 里跑完，峰值 780 MB。
+- **新增 `render_gate.py`**（专用 `ThreadPoolExecutor` + `asyncio.Semaphore`）与配置
+    `render_max_concurrency`（默认 **1**，范围 1–8）。`asyncio.to_thread` 用的是默认执行器的 **32** 个 worker，
+    群里几个人同时发指令就是几份全分辨率编码并存；现在默认同时只跑一个，其余排队。
+    `main.py` 的 16 处重活与 WebUI 的**全部**操作（`_offload` 是唯一入口）都走这个闸；
+    读文件、写临时文件、渲卡片这类轻活仍留在 `asyncio.to_thread`。
+- **超时会真的停下来**。线程无法取消，所以以前调用方 `wait_for` 报了超时、worker 还在跑，
+    用户重试三次就是三个编码器并存。新增 `media_ops.Deadline` + `DEADLINE` ContextVar +
+    `check_deadline()`，由 `render_gate` 用 `contextvars.copy_context()` 挂进 worker（`run_in_executor`
+    不像 `to_thread` 那样自动传 context，得手动搬）。埋点：`_animation_frames` 逐帧、
+    `apply_frame_effect` 逐帧、`encode_animation` 每档、ffmpeg 三个阶梯每轮。
+    worker 预算取 `timeout_seconds` 的 92%（且至少留 2 秒余量），让友好提示赢过裸 `TimeoutError`。
+- **ffmpeg 也受同一个预算约束**。`_invoke()` 的超时改成 `min(ffmpeg_timeout_seconds, 剩余预算)`，
+    子进程超时时先 `check_deadline()` 让预算提示优先；`optimise_palette` / `video_clip` /
+    `animation_to_video` 的降质阶梯新增 `_rung_affordable()`：已经拿到可用结果、且剩余时间撑不起
+    再来一轮（按上一轮实测耗时估）时就停在现有结果上。实测 640×640×80 的单轮调色板要 **173.6 s**，
+    最坏情况原本能跑到 20 分钟。
+- **降质阶梯多一档**（`(0.45, 48)`）并补一次抽帧兜底（≥16 帧时减半再试）；`encode_animation` 新增
+    关键字 `over_budget`（默认 `raise`），`动图瘦身` 与 WebUI 预览传 `allow` 拿 best-effort 结果，
+    其余调用方仍然拿到明确报错而不是超大文件。
+- 配置项 35 → 37。文档修正：ffmpeg 二进制的查找顺序是「`imageio` 自带 → 系统 `PATH`」，README 之前写反了
+    （代码一直是自带优先，版本行为可预期）。
+- 测试 388 → 389 项（新增渲染闸状态断言），1216 个子测试全绿，`ruff` 干净。
+
 ## v3.2.0 - 2026-08-29
 
 新增 **ffmpeg 加速层**：调色板重绘、动图转视频、视频剪辑三条重活交给子进程跑，峰值内存留在子进程里，

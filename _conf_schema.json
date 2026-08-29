@@ -35,6 +35,18 @@
     "hint": "8~256，越小体积越省、色带越明显。",
     "default": 256
   },
+  "max_pixel_budget_mpx": {
+    "description": "单次处理像素总预算（百万像素·帧）",
+    "type": "float",
+    "hint": "长边 × 短边 × 帧数 ÷ 100 万。这是真正决定内存峰值的闸门：超预算会先自动抽帧、再自动降边长。32 ≈ 640×640×80，峰值约 200MB；内存 ≤2GB 的机器建议 12~16。",
+    "default": 32
+  },
+  "render_max_concurrency": {
+    "description": "进程内渲染并发上限",
+    "type": "int",
+    "hint": "Pillow 路径同时最多跑几个任务，多出来的排队。1 最省内存（推荐 2 核 / 2GB 机器），核心多、内存大再往上调。ffmpeg 另有独立并发设置。",
+    "default": 1
+  },
   "max_forward_parts": {
     "description": "合并转发最多携带的图片数",
     "type": "int",
