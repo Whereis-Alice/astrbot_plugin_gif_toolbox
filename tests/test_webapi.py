@@ -33,8 +33,8 @@ from astrbot_plugin_gif_toolbox.webapi import (
 )
 
 EXPECTED_OPS = 52
-EXPECTED_ROUTES = 15
-PARAM_KINDS = {"float", "int", "bool", "text", "choice", "color", "textarea"}
+EXPECTED_ROUTES = 16
+PARAM_KINDS = {"float", "int", "bool", "text", "choice", "color", "textarea", "font"}
 OP_KINDS = {"single", "text", "split", "compose"}
 
 
@@ -296,6 +296,7 @@ class MetaTests(unittest.TestCase):
                 "theme_keys",
                 "ops",
                 "ramps",
+                "fonts",
                 "engine",
                 "render",
                 "formats",
@@ -659,6 +660,7 @@ class RouteTests(unittest.TestCase):
         expected = {
             "meta",
             "library",
+            "fonts",
             "upload",
             "url",
             "process",

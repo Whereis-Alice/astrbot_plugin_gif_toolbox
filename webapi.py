@@ -36,7 +36,7 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import quote
 
-from . import char_art, ffmpeg_ops, media_effects, media_ops, render_gate
+from . import char_art, ffmpeg_ops, fonts, media_effects, media_ops, render_gate
 from .cards import theme_keys, themes_payload
 from .catalog import catalog_payload
 from .media_ops import MediaOperationError, MediaOptions
@@ -135,7 +135,7 @@ class ParamSpec:
 
     key: str
     label: str
-    kind: str = "float"  # float | int | bool | text | choice | color | textarea
+    kind: str = "float"  # float | int | bool | text | choice | color | textarea | font
     default: Any = None
     minimum: float | None = None
     maximum: float | None = None
@@ -540,6 +540,8 @@ OPS: tuple[OpSpec, ...] = (
             ParamSpec("size_ratio", "字号比例", "float", 0.12, 0.04, 0.4, 0.01),
             ParamSpec("plate_color", "底板颜色", "color", "#101014ff"),
             ParamSpec("plate_opacity", "底板不透明度", "int", 70, 0, 100, 1),
+            ParamSpec("font", "字体", "font", "", placeholder="留空＝自动挑选",
+                      hint="可选系统字体，或粘贴 assets/fonts 里的文件名与字体直链"),
         ),
     ),
     OpSpec(
@@ -554,6 +556,8 @@ OPS: tuple[OpSpec, ...] = (
             ParamSpec("opacity", "透明度", "int", 45, 5, 100, 1),
             ParamSpec("color", "颜色", "color", "#ffffffff"),
             ParamSpec("size_ratio", "字号比例", "float", 0.06, 0.02, 0.3, 0.01),
+            ParamSpec("font", "字体", "font", "", placeholder="留空＝自动挑选",
+                      hint="可选系统字体，或粘贴 assets/fonts 里的文件名与字体直链"),
         ),
     ),
     OpSpec(
@@ -662,6 +666,15 @@ OPS: tuple[OpSpec, ...] = (
 OPS_BY_KEY: dict[str, OpSpec] = {spec.key: spec for spec in OPS}
 
 _EFFECT_OPS = frozenset(media_effects.effect_keys())
+
+#: Display names for the font buckets returned by :mod:`fonts`, in picker order.
+FONT_SOURCE_LABELS: dict[str, str] = {
+    "bundled": "插件内置",
+    "downloaded": "已下载",
+    "astrbot": "AstrBot 自带",
+    "curated": "推荐字体",
+    "system": "系统字体",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -905,7 +918,7 @@ def coerce_params(spec: OpSpec, raw: Mapping[str, Any] | None) -> dict[str, Any]
             text = "" if value is None else str(value)
             if len(text) > 2000:
                 raise ToolboxWebError(f"{param.label} 太长了")
-            values[param.key] = text.strip() if param.kind == "text" else text
+            values[param.key] = text.strip() if param.kind in {"text", "font"} else text
     return values
 
 
@@ -1219,6 +1232,7 @@ class ToolboxService:
             "theme_keys": list(theme_keys()),
             "ops": [spec.payload() for spec in OPS],
             "ramps": list(char_art.available_ramps()),
+            "fonts": self.font_library(),
             "engine": ffmpeg_ops.state(),
             # Kept out of "limits" on purpose: that block is all plain ints and the
             # dashboard renders it as such, while the pixel budget is a float.
@@ -1246,6 +1260,25 @@ class ToolboxService:
                 "webui_theme": settings.webui_theme,
             },
             "session": self.store.stats(),
+        }
+
+    def font_library(self, *, refresh: bool = False) -> dict[str, Any]:
+        """Fonts the page can offer for 配字 and 水印, grouped by where they came from."""
+
+        settings = self.settings
+        entries = fonts.font_choices(refresh=refresh)
+        present = {str(entry.get("source") or "") for entry in entries}
+        return {
+            "entries": entries,
+            "groups": [
+                {"key": key, "label": label}
+                for key, label in FONT_SOURCE_LABELS.items()
+                if key in present
+            ],
+            "default": settings.text_font_path or settings.char_art_font_path or "",
+            "cache_dir": str(fonts.font_cache_dir()),
+            "bundled_dir": str(fonts.BUNDLED_FONT_DIR),
+            "allow_download": True,
         }
 
     # -- pipeline ---------------------------------------------------------
@@ -1480,7 +1513,7 @@ class ToolboxService:
             return media_effects.apply_frame_effect(
                 data,
                 key,
-                _effect_params(key, params),
+                _effect_params(key, params, settings=settings),
                 options,
                 output_format=animation_format if animated else None,
                 static_format="PNG",
@@ -1733,7 +1766,29 @@ def _normalize_format(value: str) -> str:
     return parse_output_format(text)
 
 
-def _effect_params(key: str, params: Mapping[str, Any]) -> dict[str, Any]:
+def _resolve_font(spec: Any, settings: RuntimeSettings | None) -> str | None:
+    """Turn a picker value into a font path, falling back to the plugin config."""
+
+    text = str(spec or "").strip()
+    allow_private = False
+    if not text and settings is not None:
+        text = settings.text_font_path or settings.char_art_font_path
+    if settings is not None:
+        allow_private = settings.allow_private_network
+    if not text:
+        return None
+    try:
+        return fonts.resolve_font_spec(text, allow_private_network=allow_private)
+    except fonts.FontResolveError as exc:
+        raise ToolboxWebError(f"字体不可用：{exc}") from exc
+
+
+def _effect_params(
+    key: str,
+    params: Mapping[str, Any],
+    *,
+    settings: RuntimeSettings | None = None,
+) -> dict[str, Any]:
     """Translate page-friendly parameters into `media_effects` keyword names."""
 
     values = dict(params)
@@ -1756,6 +1811,7 @@ def _effect_params(key: str, params: Mapping[str, Any]) -> dict[str, Any]:
         if not text:
             raise ToolboxWebError("请先填写文字内容")
         values["text"] = text
+        values["font_hint"] = _resolve_font(values.pop("font", ""), settings)
     return values
 
 
@@ -1945,6 +2001,7 @@ class ToolboxWebApi:
         return [
             (f"{prefix}/meta", self.get_meta, ["GET"], "GIF 工具箱 · 能力清单与运行限额"),
             (f"{prefix}/library", self.get_library, ["GET"], "GIF 工具箱 · 素材库状态"),
+            (f"{prefix}/fonts", self.get_fonts, ["GET"], "GIF 工具箱 · 可用字体清单"),
             (f"{prefix}/upload", self.post_upload, ["POST"], "GIF 工具箱 · 上传素材"),
             (f"{prefix}/url", self.post_url, ["POST"], "GIF 工具箱 · 从链接抓取素材"),
             (f"{prefix}/process", self.post_process, ["POST"], "GIF 工具箱 · 执行流水线"),
@@ -1999,6 +2056,14 @@ class ToolboxWebApi:
         async def run() -> Any:
             payload = await self._offload(self._service.meta)
             payload["webui"] = {"backend": _WEB_BACKEND, "page": PAGE_NAME}
+            return _json(payload)
+
+        return await self._guard(run)
+
+    async def get_fonts(self) -> Any:
+        async def run() -> Any:
+            refresh = _as_bool(_query("refresh", ""), False)
+            payload = await self._offload(self._service.font_library, refresh=refresh)
             return _json(payload)
 
         return await self._guard(run)
@@ -2204,6 +2269,7 @@ class ToolboxWebApi:
 
 __all__ = [
     "ANIMATION_FORMATS",
+    "FONT_SOURCE_LABELS",
     "MAX_CHAIN_LENGTH",
     "MAX_COMPOSE_ITEMS",
     "OPS",

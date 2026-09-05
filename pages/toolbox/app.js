@@ -467,6 +467,53 @@ function bindAttrs(scope, key, stepId) {
   return `data-bind="${scope}" data-key="${esc(key)}"${stepId ? ` data-step="${esc(stepId)}"` : ""}`;
 }
 
+/** 自定义字体的哨兵值：选中它就把输入框放出来，手填路径或直链。 */
+const CUSTOM_FONT = "__custom__";
+
+/** /meta 里的 fonts 段。字体扫描失败时也要能退回「自动挑选」。 */
+function fontLibrary() {
+  const lib = state.meta && state.meta.fonts;
+  return lib && typeof lib === "object" ? lib : { entries: [], groups: [] };
+}
+
+/** 按来源分组的 option 串。current 命中清单就选中它，否则落到「自定义」。 */
+function fontOptions(current) {
+  const lib = fontLibrary();
+  const entries = lib.entries || [];
+  const groups = lib.groups || [];
+  const known = entries.some((item) => String(item.value) === current);
+  const out = [`<option value=""${current ? "" : " selected"}>自动挑选（跟随插件配置）</option>`];
+  for (const group of groups) {
+    const items = entries.filter((item) => String(item.source || "") === group.key);
+    if (!items.length) continue;
+    out.push(`<optgroup label="${esc(group.label)}">`);
+    for (const item of items) {
+      const value = String(item.value);
+      const tail = item.cjk ? "" : " · 无中文";
+      out.push(`<option value="${esc(value)}" title="${esc(value)}"${value === current ? " selected" : ""}>${esc(item.label)}${tail}</option>`);
+    }
+    out.push("</optgroup>");
+  }
+  const picked = current && !known ? " selected" : "";
+  out.push(`<option value="${CUSTOM_FONT}"${picked}>自定义：本地路径 / 字体直链…</option>`);
+  return out.join("");
+}
+
+/** 关于页用的来源统计小胶囊。 */
+function fontGroupChips() {
+  const lib = fontLibrary();
+  const entries = lib.entries || [];
+  const chips = (lib.groups || []).map((group) => {
+    const n = entries.filter((item) => String(item.source || "") === group.key).length;
+    return `<span class="chip">${esc(group.label)} ${n}</span>`;
+  });
+  return chips.length ? chips.join("") : `<span class="chip">未扫描到字体</span>`;
+}
+
+function fontCjkCount() {
+  return (fontLibrary().entries || []).filter((item) => item.cjk).length;
+}
+
 function paramControl(param, value, scope, stepId) {
   const bind = bindAttrs(scope, param.key, stepId);
   const val = value === undefined || value === null ? param.default : value;
@@ -496,6 +543,17 @@ function paramControl(param, value, scope, stepId) {
     return `<div class="color-field">
       <input type="color" value="${esc(rgb)}" data-color-for="${esc(param.key)}"${stepId ? ` data-step="${esc(stepId)}"` : ""} data-scope="${scope}" />
       <input type="text" class="mono" ${bind} value="${esc(hex8)}" placeholder="#RRGGBBAA" spellcheck="false" />
+    </div>`;
+  }
+
+  if (param.kind === "font") {
+    const current = String(val === undefined || val === null ? "" : val);
+    const known = (fontLibrary().entries || []).some((item) => String(item.value) === current);
+    const custom = Boolean(current) && !known;
+    const pick = `data-font-pick="${esc(param.key)}"${stepId ? ` data-step="${esc(stepId)}"` : ""} data-scope="${scope}"`;
+    return `<div class="font-field">
+      <div class="select-wrap"><select ${pick}>${fontOptions(current)}</select></div>
+      <input type="text" class="mono font-custom" ${bind} value="${esc(current)}" placeholder="字体路径 / 字体名 / https 直链" spellcheck="false"${custom ? "" : " hidden"} />
     </div>`;
   }
 
@@ -1671,6 +1729,20 @@ RENDERERS.about = () => {
           <p class="field-hint">字符画同时支持自定义字符集：把从暗到亮的字符连成一串直接传进去即可。</p>
         </div>
       </div>
+
+      <div class="panel"><div class="panel-head"><div><span class="eyebrow">Fonts</span><h2>字体清单</h2></div>
+          <div class="head-actions"><button type="button" class="icon-btn" data-act="rescan-fonts" title="重新扫描字体">${icon("refresh")}</button></div>
+        </div>
+        <div class="panel-body dense">
+          <div class="chips">${fontGroupChips()}</div>
+          <dl class="kv">
+            <dt>可选字体</dt><dd>${(fontLibrary().entries || []).length} 款（含中文 ${fontCjkCount()} 款）</dd>
+            <dt>插件内置</dt><dd class="mono">${esc(fontLibrary().bundled_dir || "—")}</dd>
+            <dt>下载缓存</dt><dd class="mono">${esc(fontLibrary().cache_dir || "—")}</dd>
+          </dl>
+          <div class="note">${icon("info")}<span>配字与水印可以单独指定字体：下拉里选系统字体，或选「自定义」填本地路径、字体名，甚至一条 https 直链 —— 直链只下载一次，之后走本地缓存。往内置目录丢了新字体后点右上角重新扫描即可。</span></div>
+        </div>
+      </div>
     </div>`;
 };
 
@@ -2151,6 +2223,19 @@ async function reloadMeta(button) {
   });
 }
 
+async function rescanFonts(button) {
+  await withBusy(button, async () => {
+    try {
+      const payload = await apiGet("fonts", { refresh: 1 });
+      if (state.meta) state.meta.fonts = payload;
+      render();
+      toast("已扫描到 " + ((payload.entries || []).length) + " 款字体", "ok", 2400);
+    } catch (error) {
+      toast("扫描失败：" + errText(error), "err");
+    }
+  });
+}
+
 /* ==========================================================================
  * Download & clipboard
  * ========================================================================== */
@@ -2258,6 +2343,22 @@ function syncColorText(box) {
   if (/^#[0-9a-fA-F]{6,8}$/.test(value)) picker.value = value.slice(0, 7);
 }
 
+/** 字体下拉只写进旁边那个真正绑参数的输入框，绝不重绘：重绘会打断中文输入。 */
+function pickFont(select) {
+  const field = select.closest(".font-field");
+  const input = field && field.querySelector("input[data-bind]");
+  if (!input) return;
+  if (select.value === CUSTOM_FONT) {
+    input.hidden = false;
+    input.focus();
+    input.select();
+    return;
+  }
+  input.value = select.value;
+  input.hidden = true;
+  writeParam(input);
+}
+
 function onFieldEvent(event) {
   const target = event.target;
   if (!target || !target.dataset) return;
@@ -2282,6 +2383,10 @@ function onFieldEvent(event) {
     const index = Number(target.dataset.frameDur);
     const value = Number(target.value);
     if (Number.isFinite(value) && value >= 10) state.frameDur.set(index, Math.round(value));
+    return;
+  }
+  if (target.dataset.fontPick !== undefined) {
+    pickFont(target);
     return;
   }
   if (target.dataset.bind !== undefined) {
@@ -2437,6 +2542,9 @@ function onViewClick(event) {
       break;
     case "reload-library":
       void reloadLibrary(trigger);
+      break;
+    case "rescan-fonts":
+      void rescanFonts(trigger);
       break;
     case "load-frames":
       void loadFrames(trigger);

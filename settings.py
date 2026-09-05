@@ -114,6 +114,7 @@ class RuntimeSettings:
     age_default_times: int
     char_art_default_width: int
     char_art_font_path: str
+    text_font_path: str
     card_theme: str
     card_renderer: str
     allow_private_network: bool
@@ -221,6 +222,7 @@ def resolve_settings(config: Mapping[str, Any] | Any, theme_keys: tuple[str, ...
             config_value(config, "char_art_default_width", 80), 80, 20, 200
         ),
         char_art_font_path=str(config_value(config, "char_art_font_path", "") or "").strip(),
+        text_font_path=str(config_value(config, "text_font_path", "") or "").strip(),
         card_theme=as_choice(config_value(config, "card_theme", default_theme), default_theme, theme_keys),
         card_renderer=as_choice(config_value(config, "card_renderer", "auto"), "auto", CARD_RENDERERS),
         allow_private_network=as_bool(config_value(config, "allow_private_network", False), False),

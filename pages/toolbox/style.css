@@ -709,6 +709,11 @@ input[type="color"] {
 input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 input[type="color"]::-webkit-color-swatch { border: none; border-radius: 8px; }
 
+/* font picker */
+.font-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.font-field select { text-overflow: ellipsis; }
+.font-field .font-custom { font-size: 12px; }
+
 /* switch */
 .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; }
 .switch input { position: absolute; opacity: 0; pointer-events: none; }

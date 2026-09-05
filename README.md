@@ -8,11 +8,11 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4` · `WebM`
 
-![version](https://img.shields.io/badge/version-v3.3.1-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.4.0-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
-![tests](https://img.shields.io/badge/tests-389%20passed-3ec78a?style=flat-square)
+![tests](https://img.shields.io/badge/tests-421%20passed-3ec78a?style=flat-square)
 
 </div>
 
@@ -132,7 +132,7 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 | **合成** `compose` | 把多份素材并成一份：多图合动图 / 拼图 / 九宫格。主区是大成品预览 + 底部可拖序的顺序条 |
 | **速查卡** `cards` | 6 套主题的速查卡实时渲染、放大查看与下载。缩略图按海报式顶部取景，点开进查看器：**适应窗口**保证整张完整可见，切到**原始尺寸**才允许双向拖动看细节 |
 | **指令速查** `commands` | 54 条指令的可搜索索引，含用法、别名与说明 |
-| **关于** `about` | 版本、运行限额、ffmpeg 加速引擎状态、安全须知与素材库内存占用 |
+| **关于** `about` | 版本、运行限额、ffmpeg 加速引擎状态、字体清单与重新扫描、安全须知与素材库内存占用 |
 
 ### 需要知道的几件事
 
@@ -141,6 +141,28 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 - 速查卡预览按会话缓存，来回切主题不会反复重渲染。
 - `MP4` 素材不支持帧级操作，帧时间轴会自动把它过滤掉。
 - 6 套主题与速查卡共用同一套设计令牌，切换即时生效并记住选择。
+
+### 字体
+
+**配字**与**水印**多了一个「字体」下拉框，五类来源合成一张清单：
+
+| 分组 | 来自哪里 |
+| --- | --- |
+| 插件内置 | 插件目录下的 `assets/fonts/`，把字体文件丢进去就有 |
+| 已下载 | 用直链拉过的字体，缓存在 `data/plugin_data/astrbot_plugin_gif_toolbox/fonts/` |
+| AstrBot 自带 | AstrBot 本体附带的字体 |
+| 推荐字体 | 常见中文黑体 / 等宽字体的标准安装位置，装了就能选 |
+| 系统字体 | 宿主机字体目录扫出来的（`C:/Windows/Fonts`、`/usr/share/fonts`、`~/.local/share/fonts` …） |
+
+- 默认停在**自动挑选**，行为和以前一致：优先带中文的字体，找不到再逐级回退。
+- 探测不到中文字形的字体会标上 `· 无中文`，省得选完才发现满屏豆腐块。
+- 选「自定义」能直接粘三种东西：本地路径、系统字体名（`msyh.ttc`、`Microsoft YaHei`）、`https://` 直链。
+    直链只在第一次真的下载，之后命中缓存，并自动出现在「已下载」分组里 —— 字体放图床的人不用往仓库塞文件。
+- 想让**聊天指令**也换字体，填配置项 `text_font_path`，写法和上面完全相同。
+- 往 `assets/fonts/` 里新丢的字体不用重启：**关于**页的字体面板右上角点一下「重新扫描」。
+
+清单最多列 400 条（系统字体里带中文的排前面），装了几千个字体的机器也不会被扫描或页面体积拖慢。
+字体直链沿用素材下载那套安全策略：仅 http(s)、默认拒绝内网与本机地址、单文件上限 32 MB、拿到的不是字体就直接丢弃。
 
 ## 指令总览
 
@@ -361,7 +383,7 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 
 ## 配置
 
-在 Dashboard 的插件配置面板里改，共 37 项。
+在 Dashboard 的插件配置面板里改，共 38 项。
 
 | 配置项 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
@@ -389,6 +411,7 @@ v3.2.0 起，几类重活从「在 Bot 进程里用 Pillow 逐帧算」改成「
 | `age_default_times` | int | `10` | 「做旧」默认包浆次数；次数越多越糊、越有年代感。 |
 | `char_art_default_width` | int | `80` | 「字符画」默认列数；20~200，越大越精细也越慢。 |
 | `char_art_font_path` | string | `` | 字符画 / 卡片使用的等宽字体路径；留空则自动挑选系统里的等宽 CJK 字体。 |
+| `text_font_path` | string | `` | 「配字 / 水印」默认字体。可填字体文件路径、系统字体名（如 `msyh.ttc` / `Microsoft YaHei`），或字体直链 `https://…`（下载后缓存复用）；留空则自动挑选带中文的字体。WebUI 里还能逐次单独指定，见[字体](#字体)。 |
 | `card_theme` | string | `midnight` | 速查卡默认主题 |
 | `card_renderer` | string | `auto` | 速查卡渲染方式；auto=预渲染图→浏览器→本地绘制→纯文本 依次兜底；text 表示只发文字。 |
 | `allow_private_network` | bool | `false` | 允许下载内网 / 本机地址的素材；默认关闭以防 SSRF，只有在受信内网自建图床时才建议开启。 |
@@ -503,7 +526,7 @@ python astrbot_plugin_gif_toolbox/scripts/render_cards.py
 ```
 main.py              指令入口与编排（54 个 handler，统一走 _run 驱动）
 catalog.py           指令清单（单一事实来源，指令表/速查卡/WebUI 共用）
-settings.py          配置解析（37 项 → RuntimeSettings）
+settings.py          配置解析（38 项 → RuntimeSettings）
 parsing.py           中文参数解析（倍率、尺寸、边距、帧选择、颜色…）
 sources.py           素材提取与下载（消息链下钻、SSRF 防护）
 media_ops.py         基础动图操作（变速、裁剪、流式编解码、像素预算、deadline）
@@ -511,12 +534,31 @@ media_effects.py     29 种滤镜 + 帧级操作（回旋、抽帧、补帧、�
 render_gate.py       进程内渲染闸（专用线程池 + 信号量 + 共享 deadline）
 ffmpeg_ops.py        ffmpeg 子进程层（全局调色板、视频剪辑、转视频；带超时与并发闸）
 char_art.py          ASCII 字符画（图片与文本两种输出）
+fonts.py             字体解析与清单（内置 / 已下载 / 系统扫描、直链下载与缓存）
 cards/               速查卡渲染（themes / template / raster）+ 品牌 logo 定义
 logo.png             插件图标（AstrBot Dashboard 只认这个路径）
-webapi.py            WebUI 后端（15 条路由、52 个操作、内存素材库）
+webapi.py            WebUI 后端（16 条路由、52 个操作、内存素材库）
 pages/toolbox/       WebUI 前端（原生 JS，8 个视图）
-tests/               10 个测试模块、389 项测试
+tests/               11 个测试模块、421 项测试
 ```
+
+## v3.4.0 有什么变化
+
+配字和水印终于能自己挑字体了。以前这两个操作只会"自动挑选"：扫一遍宿主机，找到第一个带中文的字体就用，
+换不了，也看不出用的是哪个。现在 WebUI 里多了一个字体下拉框，把插件内置、已下载、AstrBot 自带、
+推荐位置与系统字体目录合成一张清单（最多 400 条，带中文的排前面），默认项仍是自动挑选，行为不变。
+
+- **五类来源一张清单**，探测不到中文字形的字体标 `· 无中文`，鼠标悬停能看到完整路径。
+    详见 [字体](#字体)。
+- **支持字体直链**。选「自定义」粘一个 `https://` 链接即可，第一次下载后缓存在
+    `data/plugin_data/astrbot_plugin_gif_toolbox/fonts/`，之后命中缓存并出现在「已下载」分组。
+    字体放图床的人不必往仓库里塞文件。下载沿用素材那套 SSRF 防护：仅 http(s)、默认拒绝内网与本机地址、
+    单文件 32 MB 上限、拿到的不是字体直接丢弃。
+- **新增配置项 `text_font_path`**，让聊天指令的配字 / 水印也用指定字体，写法与下拉框的「自定义」一致。
+    它和 `char_art_font_path` 故意分开：字符画要的是等宽字体，配字要的是好看的正文字体。
+- **插件内置字体目录 `assets/fonts/`**。丢进去的字体不用重启，**关于**页字体面板点「重新扫描」即可。
+- **字体探测只开一次文件**。同一份文件的字体名与中文覆盖率合并成一次 FreeType 打开并缓存，
+    600 个候选的首扫 2.69 s → 1.69 s，之后走缓存；扫描在后台预热，不拖慢插件加载。
 
 ## v3.3.1 有什么变化
 

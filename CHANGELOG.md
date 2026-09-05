@@ -1,3 +1,56 @@
+## v3.4.0 - 2026-09-05
+
+配字与水印可以自己挑字体了。此前 `resolve_text_font()` 的行为是固定的：按 `SANS_CANDIDATES` →
+`BOLD_CANDIDATES` 顺序扫一遍宿主机，第一个带中文字形的就用，调用方没有任何插手余地，用户也无从
+知道最终用的是哪个。这次把「字体」变成一个真正的参数，并在 WebUI 里给它配了一张可挑选的清单。
+
+### 新增
+
+- **`fonts.py` 增加清单与解析层**（325 → 747 行）。`FontEntry`（`path/family/style/source/cjk`，
+    `.label` 会剔掉 `Regular`/`Book` 之类的噪声字重）、`font_inventory(refresh=)`、`font_choices()`、
+    `find_font()`、`resolve_font_spec()`。来源按 `bundled → downloaded → astrbot → curated → system`
+    五档聚合并去重；`system` 档扫 11 个常见字体根目录（`C:/Windows/Fonts`、`/usr/share/fonts`、
+    `~/.local/share/fonts`、相对路径 `data/fonts` …），带中文的排前面。
+    上限 `MAX_LISTED_FONTS` 400 / `MAX_SCAN_PER_DIR` 400 / `MAX_SYSTEM_FONTS` 600，装了几千个字体的
+    机器不会把扫描或 `meta` 载荷撑爆。
+- **字体直链**。`resolve_font_spec()` 认出 http(s) 就交给 `download_font()`：SSRF 防护走
+    `_assert_public_font_url()`（仅 http(s)，解析出的每个地址都过 `_blocked_address()`，默认拒绝
+    loopback / 私有段 / link-local，受 `allow_private_network` 控制），`MAX_FONT_BYTES` 32 MiB 硬上限，
+    落盘前用 Pillow 试开一次，不是字体就删掉临时文件并报错。缓存键是 URL 的 sha256 前 16 位 + 后缀
+    （URL 没后缀时按 `.ttf`），写 `.part` 再 `replace()`，同一直链只下载一次。
+- **WebUI 字体下拉框**。`caption` / `watermark` 各多一个 `ParamSpec("font", kind="font")`；
+    前端 `fontOptions()` 按 `groups[]` 分 `<optgroup>`，非中文字体后缀 ` · 无中文`，`title` 是完整路径，
+    末项「自定义」展开一个文本框，可填本地路径、系统字体名或直链。
+    `pickFont()` 只写同级隐藏 input、**不触发重绘** —— 与 v3.3.1 同一个教训：重建节点会打断输入法组词。
+- **新增路由 `GET {prefix}/fonts`**（第 16 条）与 `ToolboxService.font_library()`；**关于**页多一块字体面板，
+    显示来源分布、条目数 / 中文可用数、`assets/fonts` 与缓存目录，右上角「重新扫描」调 `?refresh=1`
+    重建清单，往 `assets/fonts/` 丢字体后不需要重启。
+- **新增配置项 `text_font_path`**（第 38 项）。与 `char_art_font_path` 故意分开：字符画要等宽，
+    配字要正文字体。`main.py` 的 `cmd_caption` / `cmd_watermark` 通过 `_text_font_hint()`
+    （`asyncio.to_thread`）解析它，聊天指令与 WebUI 走同一条解析链；`cmd_char_art` 不变。
+
+### 细节
+
+- **一次打开取两个信息**。`_probe_font()`（`lru_cache(1024)`）打开字体一次，同时拿 `getname()` 与
+    中文覆盖率，取代原先各开一次的两趟。600 个候选首扫 **2.69 s → 1.69 s**，之后全走缓存。
+    插件加载时 `_warm_fonts()` 在后台预热（task 存成 `self._font_warm_task`，`terminate()` 里取消），
+    首次打开 WebUI 不用等扫描。
+- **缓存目录不走 AstrBot import**。`_default_cache_dir()` 手写 `data/plugin_data/<id>/fonts` 的布局，
+    不 import `astrbot.core.star` —— 那个 import 会重写 `data/cmd_config.json`，还要 13 秒。
+    运行时由 `main.py` 的 `_configure_font_cache()` 用 `StarTools.get_data_dir()` 覆盖成精确路径。
+- 空字符串与 `auto` 一律回落到配置项，再回落到自动挑选；填了但找不到的名字**直接报错**而不是静默回退，
+    否则用户会以为选中了却看不出差别。前端收到的是 `字体不可用：…`。
+- 参数值会 strip 首尾空白与成对引号，Windows「复制文件地址」粘进来的 `"C:\path\a.ttf"` 可直接用。
+- 新增 `assets/fonts/README.md` 说明内置字体目录的用法与几个会被自动挑选优先采用的固定文件名；
+    该目录默认为空，插件不附带任何字体（授权各不相同）。
+
+### 测试
+
+- 新增 `tests/test_fonts.py`（32 项）：清单形状与上限、`_probe_font` 缓存命中、解析优先级与引号剥离、
+    下载缓存复用 / 无后缀直链 / 空与超限与非字体载荷 / 传输错误、loopback 与私有段与非 http 协议拒绝、
+    `font_library()` 载荷形状与分组顺序、`meta()` 一致性、参数落到 `font_hint` 与配置回落。
+- 全量 **389 → 421 项**，ruff 干净。
+
 ## v3.3.1 - 2026-09-05
 
 WebUI 里有两个搜索框打不出中文。不是编码问题也不是输入法问题：这两个框在每一次 `input` 事件里

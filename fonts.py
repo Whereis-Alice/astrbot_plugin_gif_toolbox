@@ -7,7 +7,16 @@ Licensed under the GNU Affero General Public License v3.0 or later.
 from __future__ import annotations
 
 import functools
+import hashlib
+import ipaddress
+import socket
+import urllib.request
+from dataclasses import dataclass
+from http.client import HTTPException
+from io import BytesIO
 from pathlib import Path
+from tempfile import gettempdir
+from urllib.parse import urlparse
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -101,6 +110,34 @@ _BUNDLED_SANS_NAMES = ("sans.ttf", "sans.otf", "ui.ttf", "font.ttf")
 _BUNDLED_BOLD_NAMES = ("sans-bold.ttf", "bold.ttf", "sans.ttf", "font.ttf")
 _BUNDLED_MONO_NAMES = ("mono.ttf", "mono.otf", "code.ttf")
 _BUNDLED_SYMBOL_NAMES = ("symbol.ttf", "symbols.ttf")
+
+#: Container formats Pillow can open through FreeType.
+FONT_SUFFIXES: frozenset[str] = frozenset({".ttf", ".otf", ".ttc", ".otc"})
+
+#: Directories scanned when building the pickable inventory offered by the WebUI.
+SYSTEM_FONT_DIRS: tuple[str, ...] = (
+    "C:/Windows/Fonts",
+    "~/AppData/Local/Microsoft/Windows/Fonts",
+    "/System/Library/Fonts",
+    "/System/Library/Fonts/Supplemental",
+    "/Library/Fonts",
+    "~/Library/Fonts",
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    "~/.fonts",
+    "~/.local/share/fonts",
+    "data/fonts",
+)
+
+#: Hard caps so a host with thousands of fonts cannot stall the scan or bloat the payload.
+MAX_LISTED_FONTS = 400
+MAX_SCAN_PER_DIR = 400
+MAX_SYSTEM_FONTS = 600
+
+#: Downloading a face from an image host is the escape hatch when nothing local fits.
+FONT_DOWNLOAD_TIMEOUT = 20.0
+MAX_FONT_BYTES = 32 * 1024 * 1024
+_USER_AGENT = "astrbot-plugin-gif-toolbox/font-fetch"
 
 
 def _existing(paths: tuple[str, ...]) -> list[Path]:
@@ -307,18 +344,403 @@ def has_scalable_font(
     return bool(font_candidates(monospace=monospace, hint=hint, bold=bold))
 
 
+
+# ---------------------------------------------------------------------------
+# Pickable font inventory (WebUI dropdown, chat config, URL downloads)
+# ---------------------------------------------------------------------------
+
+
+class FontResolveError(RuntimeError):
+    """Raised when a user supplied font spec cannot be turned into a usable file."""
+
+
+#: Style names that add nothing to a label ("Noto Sans SC Regular" reads worse than plain).
+_STYLE_NOISE = frozenset({"regular", "book", "normal", "标准", "常规"})
+
+
+@dataclass(frozen=True)
+class FontEntry:
+    """One selectable font face together with where it came from."""
+
+    path: Path
+    family: str
+    style: str
+    source: str
+    cjk: bool
+
+    @property
+    def label(self) -> str:
+        style = self.style.strip()
+        if style and style.casefold() not in _STYLE_NOISE:
+            return f"{self.family} {style}"
+        return self.family
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "value": str(self.path),
+            "label": self.label,
+            "file": self.path.name,
+            "source": self.source,
+            "cjk": self.cjk,
+        }
+
+
+_PLUGIN_ID = "astrbot_plugin_gif_toolbox"
+_cache_dir_override: Path | None = None
+_inventory: tuple[FontEntry, ...] | None = None
+
+
+def set_font_cache_dir(path: str | Path | None) -> None:
+    """Redirect downloaded fonts to an explicit directory (used by the plugin and tests)."""
+
+    global _cache_dir_override
+    _cache_dir_override = Path(path).expanduser() if path else None
+    reset_font_inventory()
+
+
+def _default_cache_dir() -> Path:
+    """Mirror AstrBot's ``data/plugin_data/<plugin>`` layout without importing AstrBot.
+
+    ``main`` overrides this with the exact directory via :func:`set_font_cache_dir`; the
+    fallback keeps the module importable (and testable) on its own.
+    """
+
+    try:
+        if Path("data").is_dir():
+            return Path("data") / "plugin_data" / _PLUGIN_ID / "fonts"
+    except OSError:  # pragma: no cover - unreadable working directory
+        pass
+    return Path(gettempdir()) / _PLUGIN_ID / "fonts"
+
+
+def font_cache_dir() -> Path:
+    """Directory holding fonts that were downloaded from a URL."""
+
+    return _cache_dir_override or _default_cache_dir()
+
+
+def _scan_dir(root: Path, *, recursive: bool = False, limit: int = MAX_SCAN_PER_DIR) -> list[Path]:
+    found: list[Path] = []
+    try:
+        if not root.is_dir():
+            return found
+        walker = root.rglob("*") if recursive else root.iterdir()
+        for candidate in walker:
+            if len(found) >= limit:
+                break
+            if candidate.suffix.casefold() in FONT_SUFFIXES and candidate.is_file():
+                found.append(candidate)
+    except OSError:
+        return found
+    found.sort(key=lambda item: item.name.casefold())
+    return found
+
+
+def bundled_fonts() -> list[Path]:
+    """Fonts shipped inside ``assets/fonts``."""
+
+    return _scan_dir(BUNDLED_FONT_DIR, recursive=True)
+
+
+def downloaded_fonts() -> list[Path]:
+    """Fonts already fetched from a URL and cached on disk."""
+
+    return _scan_dir(font_cache_dir())
+
+
+#: Probing 「中」 separates a CJK face from a Latin-only one without reading the cmap.
+_CJK_PROBE = "中"
+
+
+@functools.lru_cache(maxsize=1024)
+def _probe_font(path: str) -> tuple[str, str, bool]:
+    """Open a face once and read both its name and its CJK coverage.
+
+    Opening the file is by far the expensive part of an inventory scan, so name and
+    glyph coverage share a single :class:`~PIL.ImageFont.FreeTypeFont` instance.
+    """
+
+    fallback = Path(path).stem
+    try:
+        font = ImageFont.truetype(path, 12)
+    except Exception:  # pragma: no cover - malformed or unsupported faces
+        return (fallback, "", False)
+    try:
+        family, style = font.getname()
+    except Exception:  # pragma: no cover - fonts without a name table
+        family, style = (fallback, "")
+    return (str(family or fallback), str(style or ""), _compare_glyph(font, _CJK_PROBE))
+
+
+def describe_font(path: str) -> tuple[str, str]:
+    """Return ``(family, style)`` as reported by the font file itself."""
+
+    family, style, _ = _probe_font(path)
+    return (family, style)
+
+
+def font_covers_cjk(path: str) -> bool:
+    """Whether the face can actually render Chinese, measured rather than guessed."""
+
+    return _probe_font(path)[2]
+
+
+def reset_font_inventory() -> None:
+    """Forget the cached inventory so the next lookup rescans the disk."""
+
+    global _inventory
+    _inventory = None
+    _probe_font.cache_clear()
+
+
+def _system_font_paths() -> list[Path]:
+    found: list[Path] = []
+    for raw in SYSTEM_FONT_DIRS:
+        if len(found) >= MAX_SYSTEM_FONTS:
+            break
+        try:
+            root = Path(raw).expanduser()
+        except (OSError, ValueError):
+            continue
+        found.extend(_scan_dir(root, recursive=True, limit=MAX_SYSTEM_FONTS - len(found)))
+    return found
+
+
+def _grouped_sources() -> tuple[tuple[str, list[Path]], ...]:
+    """Font buckets in the order they should appear in a picker."""
+
+    return (
+        ("bundled", bundled_fonts()),
+        ("downloaded", downloaded_fonts()),
+        ("astrbot", _existing(ASTRBOT_FONT_HINTS)),
+        ("curated", _existing(SANS_CANDIDATES + BOLD_CANDIDATES + MONO_CANDIDATES)),
+        ("system", _system_font_paths()),
+    )
+
+
+def font_inventory(*, refresh: bool = False) -> tuple[FontEntry, ...]:
+    """Every face we can offer in a picker, best-known ones first."""
+
+    global _inventory
+    if refresh:
+        reset_font_inventory()
+    elif _inventory is not None:
+        return _inventory
+    entries: list[FontEntry] = []
+    seen: set[str] = set()
+    for source, paths in _grouped_sources():
+        bucket: list[FontEntry] = []
+        for path in paths:
+            key = str(path).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            family, style, cjk = _probe_font(str(path))
+            bucket.append(
+                FontEntry(path=path, family=family, style=style, source=source, cjk=cjk)
+            )
+        if source == "system":
+            # CJK-capable faces first: 配字 and 水印 almost always need Chinese glyphs.
+            bucket.sort(key=lambda item: (not item.cjk, item.label.casefold()))
+        entries.extend(bucket)
+    _inventory = tuple(entries[:MAX_LISTED_FONTS])
+    return _inventory
+
+
+def font_choices(*, refresh: bool = False) -> list[dict[str, object]]:
+    """Inventory shaped for the WebUI dropdown."""
+
+    return [entry.payload() for entry in font_inventory(refresh=refresh)]
+
+
+def find_font(name: str) -> Path | None:
+    """Look a face up by file name, stem or family, matching what the picker shows."""
+
+    wanted = name.strip().casefold()
+    if not wanted:
+        return None
+    inventory = font_inventory()
+    for entry in inventory:
+        if entry.path.name.casefold() == wanted:
+            return entry.path
+    for entry in inventory:
+        if entry.path.stem.casefold() == wanted:
+            return entry.path
+    for entry in inventory:
+        if wanted in {entry.family.casefold(), entry.label.casefold()}:
+            return entry.path
+    return None
+
+
+_AUTO_FONT_WORDS = frozenset({"auto", "default", "自动", "默认", "跟随插件"})
+#: Windows「复制文件地址」wraps the path in quotes; drop them before touching the disk.
+_QUOTE_CHARS = "\"'"
+
+
+def is_font_url(value: str) -> bool:
+    """Whether the spec looks like an http(s) download target."""
+
+    return value.strip().casefold().startswith(("http://", "https://"))
+
+
+def resolve_font_spec(
+    spec: str | None,
+    *,
+    allow_download: bool = True,
+    allow_private_network: bool = False,
+) -> str | None:
+    """Turn a picker value, path, family name or URL into a local font path.
+
+    ``None`` means "let the normal candidate chain decide", which is what an empty
+    field should do. Anything the user typed but we cannot honour raises instead of
+    silently falling back, so the WebUI can explain what went wrong.
+    """
+
+    text = (spec or "").strip().strip(_QUOTE_CHARS).strip()
+    if not text or text.casefold() in _AUTO_FONT_WORDS:
+        return None
+    if is_font_url(text):
+        if not allow_download:
+            raise FontResolveError("当前不允许下载字体")
+        return str(download_font(text, allow_private_network=allow_private_network))
+    try:
+        candidate: Path | None = Path(text).expanduser()
+    except (OSError, ValueError):
+        candidate = None
+    if candidate is not None:
+        try:
+            if candidate.is_file():
+                return str(candidate)
+        except OSError:
+            pass
+    match = find_font(text)
+    if match is not None:
+        return str(match)
+    raise FontResolveError(f"找不到字体「{text}」，请检查路径或改用直链")
+
+
+_LOCAL_HOSTNAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost"})
+
+
+def _blocked_address(host: str) -> bool:
+    """Sync mirror of :func:`sources.assert_public_url` for the font downloader."""
+
+    cleaned = host.strip().strip("[]").casefold()
+    if not cleaned or cleaned in _LOCAL_HOSTNAMES or cleaned.endswith(".localhost"):
+        return True
+    try:
+        infos = socket.getaddrinfo(cleaned, None, 0, socket.SOCK_STREAM)
+    except OSError:
+        return True
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError:
+            return True
+        if (
+            address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_reserved
+            or address.is_multicast
+            or address.is_unspecified
+        ):
+            return True
+    return False
+
+
+def _assert_public_font_url(url: str, allow_private_network: bool) -> None:
+    try:
+        parsed = urlparse(url)
+    except ValueError as exc:
+        raise FontResolveError("字体链接格式不正确") from exc
+    if parsed.scheme.casefold() not in {"http", "https"}:
+        raise FontResolveError("字体链接只支持 http/https")
+    if not parsed.hostname:
+        raise FontResolveError("字体链接缺少主机名")
+    if allow_private_network:
+        return
+    if _blocked_address(parsed.hostname):
+        raise FontResolveError("出于安全考虑，插件不会从内网或本机地址下载字体")
+
+
+def download_font(
+    url: str,
+    *,
+    allow_private_network: bool = False,
+    timeout: float = FONT_DOWNLOAD_TIMEOUT,
+) -> Path:
+    """Fetch a font once and cache it under :func:`font_cache_dir`."""
+
+    cleaned = url.strip()
+    _assert_public_font_url(cleaned, allow_private_network)
+    suffix = Path(urlparse(cleaned).path).suffix.casefold()
+    if suffix not in FONT_SUFFIXES:
+        suffix = ".ttf"
+    digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+    target = font_cache_dir() / f"{digest}{suffix}"
+    try:
+        if target.is_file() and target.stat().st_size > 0:
+            return target
+    except OSError:  # pragma: no cover - unreadable cache dir
+        pass
+    request = urllib.request.Request(cleaned, headers={"User-Agent": _USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = response.read(MAX_FONT_BYTES + 1)
+    except (OSError, ValueError, HTTPException) as exc:
+        raise FontResolveError(f"字体下载失败：{exc}") from exc
+    if not payload:
+        raise FontResolveError("字体下载失败：返回内容为空")
+    if len(payload) > MAX_FONT_BYTES:
+        raise FontResolveError(f"字体文件超过 {MAX_FONT_BYTES // (1024 * 1024)} MB 上限")
+    try:
+        ImageFont.truetype(BytesIO(payload), 12)
+    except Exception as exc:
+        raise FontResolveError("下载到的文件不是可用的字体") from exc
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = target.with_name(target.name + ".part")
+        staging.write_bytes(payload)
+        staging.replace(target)
+    except OSError as exc:
+        raise FontResolveError(f"字体写入失败：{exc}") from exc
+    reset_font_inventory()
+    return target
+
+
 __all__ = [
     "ASTRBOT_FONT_HINTS",
     "BOLD_CANDIDATES",
     "BUNDLED_FONT_DIR",
+    "FONT_DOWNLOAD_TIMEOUT",
+    "FONT_SUFFIXES",
+    "MAX_FONT_BYTES",
+    "MAX_LISTED_FONTS",
     "MONO_CANDIDATES",
     "PLUGIN_DIR",
     "SANS_CANDIDATES",
     "SYMBOL_CANDIDATES",
+    "SYSTEM_FONT_DIRS",
+    "FontEntry",
+    "FontResolveError",
+    "bundled_fonts",
+    "describe_font",
+    "download_font",
+    "downloaded_fonts",
+    "find_font",
+    "font_cache_dir",
     "font_candidates",
+    "font_choices",
+    "font_covers_cjk",
+    "font_inventory",
     "font_supports",
     "has_scalable_font",
+    "is_font_url",
     "load_font",
     "load_symbol_font",
+    "reset_font_inventory",
+    "resolve_font_spec",
+    "set_font_cache_dir",
     "symbol_font_candidates",
 ]

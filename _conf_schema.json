@@ -149,6 +149,12 @@
     "hint": "留空则自动挑选系统里的等宽 CJK 字体。",
     "default": ""
   },
+  "text_font_path": {
+    "description": "「配字 / 水印」默认字体",
+    "type": "string",
+    "hint": "可填字体文件路径、系统字体名（如 msyh.ttc / Microsoft YaHei），或字体直链 http(s)://…（下载后缓存复用）。留空则自动挑选带中文的字体；WebUI 里也能逐次单独指定。",
+    "default": ""
+  },
   "card_theme": {
     "description": "速查卡默认主题",
     "type": "string",

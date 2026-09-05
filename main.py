@@ -28,7 +28,7 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 from PIL import Image as PILImage
 
-from . import catalog, char_art, ffmpeg_ops, media_effects, render_gate
+from . import catalog, char_art, ffmpeg_ops, fonts, media_effects, render_gate
 from .cards import (
     asset_card_path,
     build_card_html,
@@ -79,7 +79,7 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.3.1"
+PLUGIN_VERSION = "v3.4.0"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
@@ -129,6 +129,7 @@ class GifToolboxPlugin(Star):
         super().__init__(context)
         self._config = config
         self._registered_routes: list[str] = []
+        self._font_warm_task: asyncio.Task[None] | None = None
         self._service = ToolboxService(
             settings_provider=self._settings,
             card_renderer=self._card_bytes_offline,
@@ -143,6 +144,7 @@ class GifToolboxPlugin(Star):
     # lifecycle
     # ------------------------------------------------------------------
     async def initialize(self) -> None:
+        self._configure_font_cache()
         duplicates = catalog.duplicate_triggers()
         if duplicates:  # pragma: no cover - defensive, catalog is tested
             logger.warning("[%s] duplicate command triggers: %s", PLUGIN_ID, duplicates)
@@ -158,11 +160,63 @@ class GifToolboxPlugin(Star):
             "已挂载" if self._registered_routes else "未启用",
         )
         self._prune_temp()
+        # Walking a few hundred system fonts costs ~1s; do it now, off the event loop,
+        # so the first WebUI visit already finds the font picker populated.
+        self._font_warm_task = asyncio.create_task(self._warm_fonts())
 
     async def terminate(self) -> None:
+        task = self._font_warm_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._font_warm_task = None
         self._service.store.clear()
         render_gate.shutdown()
         self._prune_temp(force=True)
+
+    # ------------------------------------------------------------------
+    # fonts
+    # ------------------------------------------------------------------
+    def _configure_font_cache(self) -> None:
+        """Keep downloaded fonts inside the plugin's own data directory."""
+
+        try:
+            from astrbot.core.star import StarTools
+
+            fonts.set_font_cache_dir(Path(StarTools.get_data_dir(PLUGIN_ID)) / "fonts")
+        except Exception:  # pragma: no cover - depends on the AstrBot build
+            logger.debug(
+                "[%s] 未能定位插件数据目录，字体缓存回落到默认路径", PLUGIN_ID, exc_info=True
+            )
+
+    async def _warm_fonts(self) -> None:
+        try:
+            total = await asyncio.to_thread(lambda: len(fonts.font_inventory()))
+        except asyncio.CancelledError:  # pragma: no cover - shutdown race
+            raise
+        except Exception:  # pragma: no cover - defensive
+            logger.debug("[%s] 字体清单预热失败", PLUGIN_ID, exc_info=True)
+            return
+        logger.debug("[%s] 字体清单就绪，共 %d 个可选字体", PLUGIN_ID, total)
+
+    async def _text_font_hint(self, settings: RuntimeSettings) -> str | None:
+        """Resolve the configured 配字 / 水印 font, tolerating a bad value in chat.
+
+        A chat user cannot fix a typo in the plugin config, so a bad spec degrades to
+        the normal candidate chain with a warning instead of failing the command.
+        """
+
+        spec = settings.text_font_path or settings.char_art_font_path
+        if not spec:
+            return None
+        try:
+            return await asyncio.to_thread(
+                fonts.resolve_font_spec,
+                spec,
+                allow_private_network=settings.allow_private_network,
+            )
+        except fonts.FontResolveError as exc:
+            logger.warning("[%s] 字体「%s」不可用（%s），已回落到自动挑选", PLUGIN_ID, spec, exc)
+            return None
 
     # ------------------------------------------------------------------
     # settings / infrastructure
@@ -984,7 +1038,7 @@ class GifToolboxPlugin(Star):
             "text": text,
             "position": position,
             "layout": layout,
-            "font_hint": settings.char_art_font_path or None,
+            "font_hint": await self._text_font_hint(settings),
         }
         async for item in self._effect_command(
             event, "caption", params, busy=BUSY_TEXT
@@ -1005,7 +1059,7 @@ class GifToolboxPlugin(Star):
             "text": text,
             "position": position,
             "opacity": opacity,
-            "font_hint": settings.char_art_font_path or None,
+            "font_hint": await self._text_font_hint(settings),
         }
         async for item in self._effect_command(event, "watermark", params, busy=BUSY_TEXT):
             yield item
