@@ -16,7 +16,7 @@ from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
 from tempfile import gettempdir
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -651,7 +651,7 @@ def _blocked_address(host: str) -> bool:
 
 def _assert_public_font_url(url: str, allow_private_network: bool) -> None:
     try:
-        parsed = urlparse(url)
+        parsed = urlsplit(url)
     except ValueError as exc:
         raise FontResolveError("字体链接格式不正确") from exc
     if parsed.scheme.casefold() not in {"http", "https"}:
@@ -664,6 +664,52 @@ def _assert_public_font_url(url: str, allow_private_network: bool) -> None:
         raise FontResolveError("出于安全考虑，插件不会从内网或本机地址下载字体")
 
 
+#: Characters an HTTP request line may carry verbatim inside a path or query. ``%`` is
+#: listed so an already-encoded link is not encoded twice; everything outside this set
+#: (non-ASCII, spaces, control bytes) is percent-encoded.
+_URL_SAFE_CHARS = "%/:@?=&+$,;!*()[]~'"
+
+
+def _encode_font_host(netloc: str) -> str:
+    """IDNA-encode a non-ASCII host, leaving any userinfo and port untouched."""
+
+    userinfo, at, hostport = netloc.rpartition("@")
+    host, colon, port = hostport.partition(":")
+    try:
+        encoded = host.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError) as exc:
+        raise FontResolveError("字体链接的域名不是合法的国际化域名") from exc
+    return userinfo + at + encoded + colon + port
+
+
+def _normalise_font_url(url: str) -> str:
+    """Percent-encode a link so a non-ASCII filename survives the HTTP request line.
+
+    ``http.client`` serialises the request line with ``str.encode("ascii")``, so a raw
+    CJK filename — exactly what an image host hands back after you upload 萝莉体.ttf —
+    raises ``UnicodeEncodeError`` before the request ever leaves the process. Encoding
+    here also covers spaces, and leaves a plain ASCII link byte-identical so the cache
+    key of an already-downloaded font does not move.
+    """
+
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise FontResolveError("字体链接格式不正确") from exc
+    netloc = parts.netloc if parts.netloc.isascii() else _encode_font_host(parts.netloc)
+    # A fragment is a client-side anchor: it never reaches the server, so keep it out
+    # of both the request line and the cache key.
+    return urlunsplit(
+        (
+            parts.scheme,
+            netloc,
+            quote(parts.path, safe=_URL_SAFE_CHARS),
+            quote(parts.query, safe=_URL_SAFE_CHARS),
+            "",
+        )
+    )
+
+
 def download_font(
     url: str,
     *,
@@ -672,9 +718,10 @@ def download_font(
 ) -> Path:
     """Fetch a font once and cache it under :func:`font_cache_dir`."""
 
-    cleaned = url.strip()
+    # Normalise before the SSRF check so the host we validate is the host we connect to.
+    cleaned = _normalise_font_url(url.strip())
     _assert_public_font_url(cleaned, allow_private_network)
-    suffix = Path(urlparse(cleaned).path).suffix.casefold()
+    suffix = Path(unquote(urlsplit(cleaned).path)).suffix.casefold()
     if suffix not in FONT_SUFFIXES:
         suffix = ".ttf"
     digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]

@@ -260,6 +260,80 @@ class DownloadTests(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", boom), self.assertRaises(fonts.FontResolveError):
             fonts.download_font("https://cdn.example.com/a.ttf", allow_private_network=True)
 
+    def test_non_ascii_path_is_encoded_before_the_request(self) -> None:
+        """图床 links keep the uploaded filename, and http.client can only send ASCII."""
+
+        payload = self.require_payload()
+        url = "https://img.example.com/file/1788596209025_萝莉体-DDC.yolan_常规.ttf"
+        seen: list[str] = []
+
+        def fake_urlopen(request: object, timeout: float | None = None) -> FakeResponse:
+            seen.append(getattr(request, "full_url", str(request)))
+            return FakeResponse(payload)
+
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            target = fonts.download_font(url, allow_private_network=True)
+        self.assertEqual(
+            seen,
+            [
+                "https://img.example.com/file/1788596209025_"
+                "%E8%90%9D%E8%8E%89%E4%BD%93-DDC.yolan_%E5%B8%B8%E8%A7%84.ttf"
+            ],
+        )
+        self.assertTrue(seen[0].isascii())
+        self.assertEqual(target.suffix, ".ttf")
+        self.assertEqual(target.read_bytes(), payload)
+
+    def test_plain_ascii_links_keep_their_cache_key(self) -> None:
+        """Normalising must be a no-op for links that already worked, or caches move."""
+
+        for url in (
+            "https://cdn.example.com/a.ttf",
+            "https://cdn.example.com/dir/a.ttf?v=2&raw=1",
+            "https://cdn.example.com/pre%20encoded%20%E4%B8%AD%E6%96%87.ttf",
+            "https://user:pw@cdn.example.com:8443/a.ttf",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(fonts._normalise_font_url(url), url)
+
+    def test_spaces_are_encoded_and_fragments_dropped(self) -> None:
+        self.assertEqual(
+            fonts._normalise_font_url("https://cdn.example.com/my font.ttf"),
+            "https://cdn.example.com/my%20font.ttf",
+        )
+        self.assertEqual(
+            fonts._normalise_font_url("https://cdn.example.com/a.ttf#preview"),
+            "https://cdn.example.com/a.ttf",
+        )
+        self.assertEqual(
+            fonts._normalise_font_url("https://cdn.example.com/dl?name=萝莉体&v=2"),
+            "https://cdn.example.com/dl?name=%E8%90%9D%E8%8E%89%E4%BD%93&v=2",
+        )
+
+    def test_non_ascii_host_becomes_punycode(self) -> None:
+        self.assertEqual(
+            fonts._normalise_font_url("https://例え.テスト/字体.ttf"),
+            "https://xn--r8jz45g.xn--zckzah/%E5%AD%97%E4%BD%93.ttf",
+        )
+
+    def test_suffix_is_read_from_the_decoded_path(self) -> None:
+        payload = self.require_payload()
+        with mock.patch("urllib.request.urlopen", lambda *_a, **_k: FakeResponse(payload)):
+            target = fonts.download_font(
+                "https://cdn.example.com/字体%2Eotf", allow_private_network=True
+            )
+        self.assertEqual(target.suffix, ".otf")
+
+    def test_malformed_links_become_font_errors(self) -> None:
+        for url in ("https://[::1/a.ttf", "https://例え..テスト/a.ttf"):
+            with self.subTest(url=url), self.assertRaises(fonts.FontResolveError):
+                fonts.download_font(url, allow_private_network=True)
+
+    def test_encoding_does_not_bypass_the_private_network_guard(self) -> None:
+        for url in ("http://127.0.0.1/字体.ttf", "http://localhost/字体.ttf"):
+            with self.subTest(url=url), self.assertRaises(fonts.FontResolveError):
+                fonts.download_font(url)
+
 
 class ServiceFontTests(unittest.TestCase):
     def setUp(self) -> None:

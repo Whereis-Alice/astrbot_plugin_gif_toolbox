@@ -79,9 +79,13 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.4.0"
+PLUGIN_VERSION = "v3.4.1"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
+
+#: How long a failing 配字 font spec is remembered before the download is retried. A
+#: dead link otherwise costs every single command the full download timeout.
+FONT_HINT_RETRY_SECONDS = 300.0
 
 #: Every trigger word, longest first, so _args() can strip the matched one.
 TRIGGERS: tuple[str, ...] = tuple(
@@ -130,6 +134,8 @@ class GifToolboxPlugin(Star):
         self._config = config
         self._registered_routes: list[str] = []
         self._font_warm_task: asyncio.Task[None] | None = None
+        #: spec -> monotonic time of its last resolve failure, see :meth:`_text_font_hint`.
+        self._font_hint_failures: dict[str, float] = {}
         self._service = ToolboxService(
             settings_provider=self._settings,
             card_renderer=self._card_bytes_offline,
@@ -202,21 +208,30 @@ class GifToolboxPlugin(Star):
         """Resolve the configured 配字 / 水印 font, tolerating a bad value in chat.
 
         A chat user cannot fix a typo in the plugin config, so a bad spec degrades to
-        the normal candidate chain with a warning instead of failing the command.
+        the normal candidate chain with a warning instead of failing the command. A spec
+        that just failed is remembered for :data:`FONT_HINT_RETRY_SECONDS` so an
+        unreachable link costs one download timeout rather than one per message; editing
+        the config to a different value bypasses the memo immediately.
         """
 
         spec = settings.text_font_path or settings.char_art_font_path
         if not spec:
             return None
+        failed_at = self._font_hint_failures.get(spec)
+        if failed_at is not None and time.monotonic() - failed_at < FONT_HINT_RETRY_SECONDS:
+            return None
         try:
-            return await asyncio.to_thread(
+            resolved = await asyncio.to_thread(
                 fonts.resolve_font_spec,
                 spec,
                 allow_private_network=settings.allow_private_network,
             )
         except fonts.FontResolveError as exc:
+            self._font_hint_failures[spec] = time.monotonic()
             logger.warning("[%s] 字体「%s」不可用（%s），已回落到自动挑选", PLUGIN_ID, spec, exc)
             return None
+        self._font_hint_failures.pop(spec, None)
+        return resolved
 
     # ------------------------------------------------------------------
     # settings / infrastructure

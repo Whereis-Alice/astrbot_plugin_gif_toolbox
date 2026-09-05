@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -20,6 +23,7 @@ from astrbot_plugin_gif_toolbox import catalog
 from astrbot_plugin_gif_toolbox import main as plugin_main
 from astrbot_plugin_gif_toolbox.cards import REPO_URL, theme_keys
 from astrbot_plugin_gif_toolbox.char_art import resolve_ramp
+from astrbot_plugin_gif_toolbox.settings import resolve_settings
 from astrbot_plugin_gif_toolbox.webapi import PLUGIN_NAME
 
 PLUGIN_DIR = Path(plugin_main.__file__).resolve().parent
@@ -327,7 +331,7 @@ class ModuleContractTests(unittest.TestCase):
         self.assertEqual(plugin_main.REPO_URL, REPO_URL)
 
     def test_version_matches_metadata(self):
-        self.assertEqual(plugin_main.PLUGIN_VERSION, "v3.4.0")
+        self.assertEqual(plugin_main.PLUGIN_VERSION, "v3.4.1")
         metadata = (PLUGIN_DIR / "metadata.yaml").read_text(encoding="utf-8")
         match = re.search(r"^version:\s*(\S+)\s*$", metadata, re.MULTILINE)
         self.assertIsNotNone(match)
@@ -366,6 +370,65 @@ class ModuleContractTests(unittest.TestCase):
         keys = theme_keys()
         self.assertEqual(len(keys), 6)
         self.assertIn("midnight", keys)
+
+
+class FontHintMemoTests(unittest.TestCase):
+    """A dead 配字 font link must cost one download timeout, not one per message."""
+
+    def hint(self, state: SimpleNamespace, settings: object) -> str | None:
+        return asyncio.run(plugin_main.GifToolboxPlugin._text_font_hint(state, settings))
+
+    def settings_for(self, spec: str) -> object:
+        return resolve_settings({"text_font_path": spec}, theme_keys())
+
+    def test_failure_is_remembered_then_retried(self) -> None:
+        state = SimpleNamespace(_font_hint_failures={})
+        settings = self.settings_for("https://img.example.com/dead.ttf")
+        calls: list[str] = []
+
+        def boom(spec: str, **_kwargs: object) -> str:
+            calls.append(spec)
+            raise plugin_main.fonts.FontResolveError("字体下载失败")
+
+        with mock.patch.object(plugin_main.fonts, "resolve_font_spec", boom):
+            self.assertIsNone(self.hint(state, settings))
+            self.assertIsNone(self.hint(state, settings))
+        self.assertEqual(len(calls), 1)
+        # Once the window lapses the link is tried again, so a transient outage heals.
+        state._font_hint_failures[settings.text_font_path] -= (
+            plugin_main.FONT_HINT_RETRY_SECONDS + 1
+        )
+        with mock.patch.object(plugin_main.fonts, "resolve_font_spec", boom):
+            self.assertIsNone(self.hint(state, settings))
+        self.assertEqual(len(calls), 2)
+
+    def test_a_different_spec_is_tried_immediately(self) -> None:
+        """Editing the config to fix a typo must not wait out the retry window."""
+
+        state = SimpleNamespace(
+            _font_hint_failures={"https://img.example.com/typo.ttf": plugin_main.time.monotonic()}
+        )
+        settings = self.settings_for("https://img.example.com/fixed.ttf")
+        with mock.patch.object(
+            plugin_main.fonts, "resolve_font_spec", lambda *_a, **_k: "C:/fixed.ttf"
+        ):
+            self.assertEqual(self.hint(state, settings), "C:/fixed.ttf")
+
+    def test_success_clears_the_memo(self) -> None:
+        state = SimpleNamespace(_font_hint_failures={})
+        settings = self.settings_for("https://img.example.com/ok.ttf")
+        with mock.patch.object(
+            plugin_main.fonts, "resolve_font_spec", lambda *_a, **_k: "C:/ok.ttf"
+        ):
+            self.assertEqual(self.hint(state, settings), "C:/ok.ttf")
+        self.assertEqual(state._font_hint_failures, {})
+
+    def test_blank_spec_asks_for_nothing(self) -> None:
+        state = SimpleNamespace(_font_hint_failures={})
+        settings = self.settings_for("")
+        with mock.patch.object(plugin_main.fonts, "resolve_font_spec", mock.Mock()) as resolver:
+            self.assertIsNone(self.hint(state, settings))
+        resolver.assert_not_called()
 
 
 if __name__ == "__main__":

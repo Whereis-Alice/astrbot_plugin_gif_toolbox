@@ -8,7 +8,7 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4` · `WebM`
 
-![version](https://img.shields.io/badge/version-v3.4.0-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.4.1-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
@@ -158,11 +158,14 @@ pip install -r astrbot_plugin_gif_toolbox/requirements.txt
 - 探测不到中文字形的字体会标上 `· 无中文`，省得选完才发现满屏豆腐块。
 - 选「自定义」能直接粘三种东西：本地路径、系统字体名（`msyh.ttc`、`Microsoft YaHei`）、`https://` 直链。
     直链只在第一次真的下载，之后命中缓存，并自动出现在「已下载」分组里 —— 字体放图床的人不用往仓库塞文件。
+    链接里带中文或空格的文件名（图床通常会保留原名）可以直接粘，不用自己转成 `%E8%90%9D…`。
 - 想让**聊天指令**也换字体，填配置项 `text_font_path`，写法和上面完全相同。
 - 往 `assets/fonts/` 里新丢的字体不用重启：**关于**页的字体面板右上角点一下「重新扫描」。
 
 清单最多列 400 条（系统字体里带中文的排前面），装了几千个字体的机器也不会被扫描或页面体积拖慢。
 字体直链沿用素材下载那套安全策略：仅 http(s)、默认拒绝内网与本机地址、单文件上限 32 MB、拿到的不是字体就直接丢弃。
+万一链接打不开，配字和水印会回落到自动挑选（不会让指令失败），并在日志里警告一次；这条链接会被记住 5 分钟，
+期间不再重复发起下载，避免每条消息都白等一次超时。
 
 ## 指令总览
 
@@ -539,8 +542,20 @@ cards/               速查卡渲染（themes / template / raster）+ 品牌 log
 logo.png             插件图标（AstrBot Dashboard 只认这个路径）
 webapi.py            WebUI 后端（16 条路由、52 个操作、内存素材库）
 pages/toolbox/       WebUI 前端（原生 JS，8 个视图）
-tests/               11 个测试模块、421 项测试
+tests/               11 个测试模块、432 项测试
 ```
+
+## v3.4.1 有什么变化
+
+一个补丁：**字体直链里带中文或空格的文件名现在能正常下载了**。图床一般会保留你上传时的原文件名，
+所以像 `https://img.example.com/file/萝莉体-DDC.ttf` 这种在浏览器里明明打得开的链接，交给插件反而会
+报「字体下载失败」。原因在标准库：拼 HTTP 请求行时用的是 ASCII 编码，路径里有一个中文字符，请求还没
+发出去就先炸了。现在下载前会把链接按 UTF-8 百分号编码（空格同理，中文域名走 IDNA），
+纯英文链接前后完全一致，所以已经下好的字体不会重新下载一遍。
+
+顺手修掉一个体验问题：以前配置里填了一条打不开的链接，**每条**用到配字或水印的消息都要等一次 20 秒
+下载超时。现在失败的链接会被记住 5 分钟，期间直接回落到自动挑选，日志也只警告一次；把配置改成别的值
+会立刻重试，不用等。
 
 ## v3.4.0 有什么变化
 
