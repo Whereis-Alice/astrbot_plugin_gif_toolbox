@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -41,6 +42,33 @@ def smallest_ttf() -> Path | None:
         if best is None or size < best[0]:
             best = (size, entry.path)
     return None if best is None else best[1]
+
+
+def smallest_fonts(count: int) -> list[Path]:
+    """The 「count」 smallest openable faces on this host, so cache tests stay cheap."""
+
+    sized: list[tuple[int, Path]] = []
+    seen: set[str] = set()
+    for entry in fonts.font_inventory():
+        key = str(entry.path).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            size = entry.path.stat().st_size
+        except OSError:
+            continue
+        if size > 0:
+            sized.append((size, entry.path))
+    sized.sort(key=lambda item: item[0])
+    picked: list[Path] = []
+    for _size, path in sized:
+        if fonts._load_cached(str(path), 24) is not None:
+            picked.append(path)
+        if len(picked) >= count:
+            break
+    fonts.clear_loaded_fonts()
+    return picked
 
 
 class FakeResponse:
@@ -400,6 +428,172 @@ class FontParamTests(unittest.TestCase):
         settings = resolve_settings({"text_font_path": str(entry.path)}, cards.theme_keys())
         values = _effect_params("caption", {"text": "hi", "font": ""}, settings=settings)
         self.assertEqual(Path(str(values["font_hint"])), entry.path)
+
+
+class FaceCacheTests(unittest.TestCase):
+    """The face cache is bounded by *file*: one open CJK collection costs ~7 MB resident,
+
+    so a cache keyed by (path, size) pairs let a WebUI browsing session pin ~440 MB.
+    """
+
+    def setUp(self) -> None:
+        fonts.clear_loaded_fonts()
+        self.addCleanup(fonts.clear_loaded_fonts)
+        wanted = fonts.MAX_CACHED_FACES + 2
+        self.samples = smallest_fonts(wanted)
+        if len(self.samples) < wanted:
+            self.skipTest("这台机器上可用字体太少，无法验证缓存淘汰")
+
+    def test_distinct_files_are_capped(self) -> None:
+        for path in self.samples:
+            self.assertIsNotNone(fonts._load_cached(str(path), 24))
+        stats = fonts.loaded_font_stats()
+        self.assertEqual(stats["faces"], fonts.MAX_CACHED_FACES)
+        self.assertEqual(stats["sizes"], fonts.MAX_CACHED_FACES)
+
+    def test_the_coldest_file_is_dropped_first(self) -> None:
+        for path in self.samples[: fonts.MAX_CACHED_FACES]:
+            fonts._load_cached(str(path), 24)
+        keep, doomed = str(self.samples[0]), str(self.samples[1])
+        fonts._load_cached(keep, 24)  # touched again, so it is now the newest
+        fonts._load_cached(str(self.samples[fonts.MAX_CACHED_FACES]), 24)
+        self.assertIn(keep, fonts._face_cache)
+        self.assertNotIn(doomed, fonts._face_cache)
+
+    def test_many_sizes_share_one_open_file(self) -> None:
+        path = str(self.samples[0])
+        for size in range(12, 12 + fonts.MAX_CACHED_SIZES_PER_FACE + 4):
+            fonts._load_cached(path, size)
+        stats = fonts.loaded_font_stats()
+        self.assertEqual(stats["faces"], 1)
+        self.assertEqual(stats["sizes"], fonts.MAX_CACHED_SIZES_PER_FACE)
+
+    def test_a_repeated_request_returns_the_same_face(self) -> None:
+        path = str(self.samples[0])
+        first = fonts._load_cached(path, 30)
+        self.assertIsNotNone(first)
+        self.assertIs(fonts._load_cached(path, 30), first)
+
+    def test_broken_files_cannot_evict_a_working_face(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        good = str(self.samples[0])
+        self.assertIsNotNone(fonts._load_cached(good, 24))
+        junk_count = fonts.MAX_CACHED_FACES * 3
+        for index in range(junk_count):
+            junk = Path(tmp.name) / f"junk{index}.ttf"
+            junk.write_bytes(b"not a font at all")
+            self.assertIsNone(fonts._load_cached(str(junk), 24))
+        stats = fonts.loaded_font_stats()
+        self.assertEqual(stats["faces"], 1)
+        self.assertEqual(stats["failures"], junk_count)
+        self.assertIn(good, fonts._face_cache)
+
+    def test_remembered_failures_are_capped(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.object(fonts, "MAX_CACHED_FONT_FAILURES", 2):
+            for index in range(5):
+                junk = Path(tmp.name) / f"junk{index}.ttf"
+                junk.write_bytes(b"not a font at all")
+                fonts._load_cached(str(junk), 24)
+        self.assertEqual(fonts.loaded_font_stats()["failures"], 2)
+
+    def test_clear_releases_everything(self) -> None:
+        fonts._load_cached(str(self.samples[0]), 24)
+        self.assertGreater(fonts.loaded_font_stats()["faces"], 0)
+        fonts.clear_loaded_fonts()
+        self.assertEqual(
+            fonts.loaded_font_stats(), {"faces": 0, "sizes": 0, "failures": 0}
+        )
+
+
+class ProbeCacheTests(unittest.TestCase):
+    """Probe results persist, so a restart no longer reopens every face on the host."""
+
+    ghost = "C:/Windows/Fonts/这个字体不存在-zzz.ttf"
+
+    def setUp(self) -> None:
+        # Read the sample before redirecting the cache dir: the override resets the
+        # inventory, and rescanning under a cold cache would cost ~2s per test.
+        sample = next((entry.path for entry in fonts.font_inventory()), None)
+        if sample is None:
+            self.skipTest("这台机器上没有可扫描的字体")
+        self.sample = str(sample)
+        self.stamp = sample.stat()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = Path(tmp.name)
+        fonts.set_font_cache_dir(self.cache)
+        self.addCleanup(fonts.set_font_cache_dir, None)
+
+    def record(self, *, mtime_shift: int = 0) -> None:
+        fonts._probe_cache()[self.sample] = [
+            self.stamp.st_size,
+            self.stamp.st_mtime_ns + mtime_shift,
+            "缓存字体",
+            "Cached",
+            True,
+        ]
+        fonts._probe_font.cache_clear()
+
+    def test_a_matching_record_short_circuits_the_probe(self) -> None:
+        self.record()
+        self.assertEqual(fonts.describe_font(self.sample), ("缓存字体", "Cached"))
+        self.assertTrue(fonts.font_covers_cjk(self.sample))
+
+    def test_a_changed_file_is_probed_again(self) -> None:
+        self.record(mtime_shift=1)
+        self.assertNotEqual(fonts.describe_font(self.sample)[0], "缓存字体")
+
+    def test_records_round_trip_through_the_file(self) -> None:
+        fonts._probe_font.cache_clear()
+        fonts.describe_font(self.sample)
+        fonts._flush_probe_cache()
+        target = fonts._probe_cache_path()
+        self.assertTrue(target.is_file())
+        payload = json.loads(target.read_text("utf-8"))
+        self.assertEqual(payload["version"], fonts._PROBE_CACHE_VERSION)
+        self.assertIn(self.sample, payload["fonts"])
+        fonts._probe_disk = None  # a fresh process reads the same records back
+        self.assertIn(self.sample, fonts._probe_cache())
+
+    def test_a_corrupt_file_is_ignored(self) -> None:
+        fonts._probe_cache_path().write_text("{ not json", "utf-8")
+        fonts._probe_disk = None
+        self.assertEqual(fonts._probe_cache(), {})
+
+    def test_an_older_format_is_ignored(self) -> None:
+        stale = {"version": fonts._PROBE_CACHE_VERSION - 1, "fonts": {self.sample: []}}
+        fonts._probe_cache_path().write_text(json.dumps(stale), "utf-8")
+        fonts._probe_disk = None
+        self.assertEqual(fonts._probe_cache(), {})
+
+    def test_the_record_file_is_never_offered_as_a_font(self) -> None:
+        self.record()
+        fonts._probe_disk_dirty = True
+        fonts._flush_probe_cache()
+        self.assertTrue(fonts._probe_cache_path().is_file())
+        self.assertEqual(fonts.downloaded_fonts(), [])
+
+    def test_an_unwritable_directory_is_tolerated(self) -> None:
+        self.record()
+        fonts._probe_disk_dirty = True
+        with mock.patch.object(Path, "mkdir", side_effect=OSError("read-only")):
+            fonts._flush_probe_cache()
+        self.assertFalse(fonts._probe_cache_path().exists())
+
+    def test_a_full_scan_drops_records_for_fonts_that_vanished(self) -> None:
+        self.record()
+        fonts._probe_cache()[self.ghost] = [1, 1, "Ghost", "", False]
+        fonts._probe_disk_dirty = True
+        fonts._flush_probe_cache()
+        sample = Path(self.sample)
+        with mock.patch.object(fonts, "_grouped_sources", lambda: (("curated", [sample]),)):
+            inventory = fonts.font_inventory(refresh=True)
+        self.assertEqual([entry.path for entry in inventory], [sample])
+        payload = json.loads(fonts._probe_cache_path().read_text("utf-8"))
+        self.assertEqual(list(payload["fonts"]), [self.sample])
 
 
 if __name__ == "__main__":

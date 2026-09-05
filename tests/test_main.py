@@ -331,7 +331,7 @@ class ModuleContractTests(unittest.TestCase):
         self.assertEqual(plugin_main.REPO_URL, REPO_URL)
 
     def test_version_matches_metadata(self):
-        self.assertEqual(plugin_main.PLUGIN_VERSION, "v3.4.1")
+        self.assertEqual(plugin_main.PLUGIN_VERSION, "v3.4.2")
         metadata = (PLUGIN_DIR / "metadata.yaml").read_text(encoding="utf-8")
         match = re.search(r"^version:\s*(\S+)\s*$", metadata, re.MULTILINE)
         self.assertIsNotNone(match)
@@ -429,6 +429,77 @@ class FontHintMemoTests(unittest.TestCase):
         with mock.patch.object(plugin_main.fonts, "resolve_font_spec", mock.Mock()) as resolver:
             self.assertIsNone(self.hint(state, settings))
         resolver.assert_not_called()
+
+
+class FontWarmTests(unittest.TestCase):
+    """The inventory scan must stay off the boot path of a chat-only install."""
+
+    def initialize_node(self) -> ast.AsyncFunctionDef:
+        return next(
+            node
+            for node in PLUGIN_CLASS.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "initialize"
+        )
+
+    def test_the_warm_up_is_gated_on_a_mounted_webui(self) -> None:
+        guards = [
+            node
+            for node in ast.walk(self.initialize_node())
+            if isinstance(node, ast.If)
+            and "_warm_fonts" in ast.unparse(node)
+            and any(
+                isinstance(inner, ast.Attribute) and inner.attr == "_registered_routes"
+                for inner in ast.walk(node.test)
+            )
+        ]
+        self.assertEqual(len(guards), 1)
+
+    def test_the_warm_up_waits_for_astrbot_to_finish_booting(self) -> None:
+        self.assertGreaterEqual(plugin_main.FONT_WARM_DELAY_SECONDS, 1.0)
+        source = inspect.getsource(plugin_main.GifToolboxPlugin._warm_fonts)
+        self.assertIn("asyncio.sleep(FONT_WARM_DELAY_SECONDS)", source)
+
+    def test_cancelling_during_the_delay_never_scans(self) -> None:
+        calls: list[int] = []
+
+        def fake_inventory(*_args: object, **_kwargs: object) -> tuple[object, ...]:
+            calls.append(1)
+            return ()
+
+        async def scenario() -> None:
+            task = asyncio.create_task(plugin_main.GifToolboxPlugin._warm_fonts(None))
+            await asyncio.sleep(0)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with mock.patch.object(plugin_main.fonts, "font_inventory", fake_inventory):
+            asyncio.run(scenario())
+        self.assertEqual(calls, [])
+
+    def test_the_scan_runs_once_the_delay_lapses(self) -> None:
+        calls: list[int] = []
+
+        def fake_inventory(*_args: object, **_kwargs: object) -> tuple[object, ...]:
+            calls.append(1)
+            return ("a", "b")
+
+        with (
+            mock.patch.object(plugin_main, "FONT_WARM_DELAY_SECONDS", 0),
+            mock.patch.object(plugin_main.fonts, "font_inventory", fake_inventory),
+        ):
+            asyncio.run(plugin_main.GifToolboxPlugin._warm_fonts(None))
+        self.assertEqual(calls, [1])
+
+    def test_a_broken_scan_is_swallowed(self) -> None:
+        def boom(*_args: object, **_kwargs: object) -> tuple[object, ...]:
+            raise OSError("字体目录读不了")
+
+        with (
+            mock.patch.object(plugin_main, "FONT_WARM_DELAY_SECONDS", 0),
+            mock.patch.object(plugin_main.fonts, "font_inventory", boom),
+        ):
+            asyncio.run(plugin_main.GifToolboxPlugin._warm_fonts(None))
 
 
 if __name__ == "__main__":

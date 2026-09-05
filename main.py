@@ -79,13 +79,17 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.4.1"
+PLUGIN_VERSION = "v3.4.2"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
 #: How long a failing 配字 font spec is remembered before the download is retried. A
 #: dead link otherwise costs every single command the full download timeout.
 FONT_HINT_RETRY_SECONDS = 300.0
+
+#: How long the font inventory warm-up waits after load, so a few hundred stat() calls do
+#: not compete with AstrBot booting the rest of its plugins.
+FONT_WARM_DELAY_SECONDS = 8.0
 
 #: Every trigger word, longest first, so _args() can strip the matched one.
 TRIGGERS: tuple[str, ...] = tuple(
@@ -166,9 +170,12 @@ class GifToolboxPlugin(Star):
             "已挂载" if self._registered_routes else "未启用",
         )
         self._prune_temp()
-        # Walking a few hundred system fonts costs ~1s; do it now, off the event loop,
-        # so the first WebUI visit already finds the font picker populated.
-        self._font_warm_task = asyncio.create_task(self._warm_fonts())
+        # Walking a few hundred system fonts costs ~1s, and only the WebUI font picker
+        # wants the whole inventory — chat commands resolve a font by path or URL and
+        # never scan. So warm it only when the WebUI is mounted, and let the first run
+        # write a probe cache that later boots replay instead of reopening every face.
+        if self._registered_routes:
+            self._font_warm_task = asyncio.create_task(self._warm_fonts())
 
     async def terminate(self) -> None:
         task = self._font_warm_task
@@ -196,6 +203,7 @@ class GifToolboxPlugin(Star):
 
     async def _warm_fonts(self) -> None:
         try:
+            await asyncio.sleep(FONT_WARM_DELAY_SECONDS)
             total = await asyncio.to_thread(lambda: len(fonts.font_inventory()))
         except asyncio.CancelledError:  # pragma: no cover - shutdown race
             raise

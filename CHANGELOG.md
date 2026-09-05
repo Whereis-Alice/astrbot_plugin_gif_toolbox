@@ -1,3 +1,47 @@
+## v3.4.2 - 2026-09-05
+
+v3.4.0 把「挑字体」变成了一个真正的参数，代价是字体缓存成了插件里最大的常驻内存来源。这一版把它按住，
+并顺手让字体清单不必每次重启都重扫一遍。
+
+### 优化
+
+- **已打开的字体按文件计数，而不是按「文件 + 字号」**。`_load_cached()` 原本是
+    `@functools.lru_cache(maxsize=64)`，键为 `(path, size)`。Pillow 的 `FreeTypeFont` 持有整份打开的字体
+    文件（一个 CJK 字体几 MB 到几十 MB，画过字之后 FreeType 还会带一份字形缓存），所以这个上限的真实含义是
+    「最多留 64 份打开的字体文件」——在 WebUI 里把字体下拉框翻一遍就能钉住数百 MB 直到重启。
+    现在是两级 LRU：外层按路径（`MAX_CACHED_FACES` 6），内层按字号（`MAX_CACHED_SIZES_PER_FACE` 16），
+    用 `threading.Lock` 只保护结构，真正的 `truetype()` 调用放在锁外，一次 18 MB 的慢打开不会卡住其他渲染
+    线程（并发重复打开无害，两份都有效，输的那份丢掉）。解析失败的路径记在单独的 `_face_failures`
+    （上限 `MAX_CACHED_FONT_FAILURES` 64，与字号无关所以按路径记），一个装满垃圾文件的目录不会挤掉可用字体。
+    新增 `clear_loaded_fonts()` 与 `loaded_font_stats()`。
+    实测（Windows / Python 3.12 / `psutil` private bytes，同一段渲染用 64 个不同中文字体给「测试文字abc」
+    配字）：上限 64 时常驻 **+444.6 MB**，上限 6 时 **+49.9 MB**；再调 `clear_loaded_fonts()` 能吐回约
+    39 MB（剩下的是分配器残留）。同一个字体连开 80 个字号仍然只占 1 份文件、保留 16 个字号，不再增长。
+- **字体探测结果落盘缓存**。`_probe_font()` 拆成「`lru_cache` 包装 + `_probe_font_file()` 实打开」，记录以
+    `{size, mtime_ns, family, style, cjk}` 写进 `<字体缓存目录>/.probe-cache.json`（带 `version` 字段，
+    先写 `.tmp` 再 `replace()`，写不进去时静默跳过）。校验只认 `size + mtime_ns`，字体被替换会重新探测；
+    `font_inventory()` 收尾时删掉本次没扫到的路径，缓存文件不会无限增长；文件名带 `.` 前缀，不会被当成字体
+    列进清单。实测 400 条清单：冷扫 **1926 ms → 回放 136 ms**，`(family, style, cjk)` 结果逐条一致。
+- **字体预热只在挂载了 WebUI 时才跑，并延后 8 秒**（`FONT_WARM_DELAY_SECONDS`）。整张清单只服务 WebUI 的
+    字体下拉框，聊天指令走 `resolve_font_spec()` 按路径 / 直链解析、从不扫描。清单本身只占约 0.81 MB，
+    所以这一条省的是启动时的 CPU 与磁盘 IO，不是内存。
+
+### 说明
+
+- 没有改成完全懒加载：`webapi.py` 的 `_offload()` 让每个 WebUI 请求都过 `render_gate`
+    （`DEFAULT_MAX_CONCURRENCY` 1，60 秒 deadline 从排队那一刻开始计），首屏临时插一次约 2 秒的扫描会直接
+    占用该请求的超时预算，所以保留后台预热。
+
+### 测试
+
+- `tests/test_fonts.py` +15：文件级上限、淘汰最冷的文件、同一字体多字号只占一份、同 `(path, size)` 返回
+    同一个对象、坏文件不挤掉好字体、失败记录有上限、`clear_loaded_fonts()` 释放全部；探测缓存命中即短路、
+    mtime 变化会重新探测、写盘后能跨进程回放、损坏与旧格式的缓存文件被忽略、缓存文件不出现在清单里、
+    只读目录不报错、全量扫描会清掉消失的字体。
+- `tests/test_main.py` +5：预热确实挂在 `_registered_routes` 之下（AST 断言）、延迟常量存在且被 `sleep`
+    使用、延迟期间被取消不会触发扫描、延迟结束后扫描一次、扫描抛错被吞掉。
+
+全量 452 条测试通过。
 ## v3.4.1 - 2026-09-05
 
 修一个 v3.4.0 字体直链的现实问题：图床通常会保留上传时的原文件名，所以一条能在浏览器里打开的

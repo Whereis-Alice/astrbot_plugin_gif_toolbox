@@ -9,8 +9,11 @@ from __future__ import annotations
 import functools
 import hashlib
 import ipaddress
+import json
 import socket
+import threading
 import urllib.request
+from collections import OrderedDict
 from dataclasses import dataclass
 from http.client import HTTPException
 from io import BytesIO
@@ -134,6 +137,22 @@ MAX_LISTED_FONTS = 400
 MAX_SCAN_PER_DIR = 400
 MAX_SYSTEM_FONTS = 600
 
+#: Distinct font *files* kept open at once. FreeType builds a glyph cache per face, so a
+#: CJK collection costs ~7 MB resident once it has drawn text with it. Bounding the cache
+#: by (path, size) pairs instead of by file is what used to make this plugin look like it
+#: leaked: browsing 60 faces in the WebUI picker pinned ~440 MB until restart. One card
+#: render legitimately wants sans + bold + mono + symbol, so six leaves room for a user
+#: supplied 配字 face without thrashing.
+MAX_CACHED_FACES = 6
+
+#: Sizes kept per file. Re-opening a face costs 0.2-0.3 ms even for an 18 MB collection
+#: while an extra size costs ~45 KB, so sizes are the cheap axis to keep and files are not.
+MAX_CACHED_SIZES_PER_FACE = 16
+
+#: Paths that failed to parse, remembered so a broken font is not re-opened per render.
+#: Kept apart from the face cache so a folder of junk cannot evict a working face.
+MAX_CACHED_FONT_FAILURES = 64
+
 #: Downloading a face from an image host is the escape hatch when nothing local fits.
 FONT_DOWNLOAD_TIMEOUT = 20.0
 MAX_FONT_BYTES = 32 * 1024 * 1024
@@ -225,12 +244,70 @@ def font_candidates(
     return candidates
 
 
-@functools.lru_cache(maxsize=64)
+_face_lock = threading.Lock()
+#: path -> size -> face, both levels LRU ordered with the coldest entry first.
+_face_cache: OrderedDict[str, OrderedDict[int, ImageFont.FreeTypeFont]] = OrderedDict()
+_face_failures: OrderedDict[str, None] = OrderedDict()
+
+
 def _load_cached(path: str, size: int) -> ImageFont.FreeTypeFont | None:
+    """Open 「path」 at 「size」 pixels, bounded by file first and by size second.
+
+    Renders run on worker threads so both maps are guarded, but the open itself happens
+    outside the lock: reading an 18 MB collection must not stall every other render. A
+    duplicated concurrent open is harmless, both faces are valid and the loser is dropped.
+    """
+
+    with _face_lock:
+        if path in _face_failures:
+            return None
+        sizes = _face_cache.get(path)
+        if sizes is not None:
+            _face_cache.move_to_end(path)
+            cached = sizes.get(size)
+            if cached is not None:
+                sizes.move_to_end(size)
+                return cached
     try:
-        return ImageFont.truetype(path, size)
+        font = ImageFont.truetype(path, size)
     except (OSError, ValueError):
+        # Size never decides whether a face parses, so remember the failure per path.
+        with _face_lock:
+            _face_failures[path] = None
+            _face_failures.move_to_end(path)
+            while len(_face_failures) > MAX_CACHED_FONT_FAILURES:
+                _face_failures.popitem(last=False)
         return None
+    with _face_lock:
+        sizes = _face_cache.setdefault(path, OrderedDict())
+        sizes[size] = font
+        sizes.move_to_end(size)
+        _face_cache.move_to_end(path)
+        while len(sizes) > MAX_CACHED_SIZES_PER_FACE:
+            sizes.popitem(last=False)
+        while len(_face_cache) > MAX_CACHED_FACES:
+            _face_cache.popitem(last=False)
+    return font
+
+
+def clear_loaded_fonts() -> None:
+    """Release every open face, e.g. after a font file was replaced on disk."""
+
+    with _face_lock:
+        _face_cache.clear()
+        _face_failures.clear()
+    _supports_cached.cache_clear()
+
+
+def loaded_font_stats() -> dict[str, int]:
+    """What the face cache currently holds, for diagnostics and tests."""
+
+    with _face_lock:
+        return {
+            "faces": len(_face_cache),
+            "sizes": sum(len(sizes) for sizes in _face_cache.values()),
+            "failures": len(_face_failures),
+        }
 
 
 def load_font(
@@ -452,12 +529,83 @@ def downloaded_fonts() -> list[Path]:
 _CJK_PROBE = "中"
 
 
-@functools.lru_cache(maxsize=1024)
-def _probe_font(path: str) -> tuple[str, str, bool]:
+#: Probe results are also kept on disk. Bump this when the probe changes meaning, so old
+#: records are ignored instead of trusted.
+_PROBE_CACHE_VERSION = 1
+_PROBE_CACHE_NAME = ".probe-cache.json"
+
+#: In-memory mirror of that file: path -> [size, mtime_ns, family, style, cjk].
+_probe_disk: dict[str, list[object]] | None = None
+_probe_disk_dirty = False
+
+
+def _probe_cache_path() -> Path:
+    """Where probe records live. 「downloaded_fonts」 filters by suffix, so it stays hidden."""
+
+    return font_cache_dir() / _PROBE_CACHE_NAME
+
+
+def _probe_cache() -> dict[str, list[object]]:
+    """Read the probe records once per process, tolerating anything unreadable."""
+
+    global _probe_disk
+    if _probe_disk is not None:
+        return _probe_disk
+    records: dict[str, list[object]] = {}
+    try:
+        raw = json.loads(_probe_cache_path().read_text("utf-8"))
+    except (OSError, ValueError):  # missing, truncated or hand-edited
+        raw = None
+    if isinstance(raw, dict) and raw.get("version") == _PROBE_CACHE_VERSION:
+        stored = raw.get("fonts")
+        if isinstance(stored, dict):
+            records = {
+                key: value
+                for key, value in stored.items()
+                if isinstance(key, str) and isinstance(value, list) and len(value) == 5
+            }
+    _probe_disk = records
+    return records
+
+
+def _flush_probe_cache() -> None:
+    """Write the records back. Best effort: a read-only data directory is not an error."""
+
+    global _probe_disk_dirty
+    if not _probe_disk_dirty or _probe_disk is None:
+        return
+    _probe_disk_dirty = False
+    target = _probe_cache_path()
+    staging = target.with_suffix(".tmp")
+    try:
+        payload = json.dumps(
+            {"version": _PROBE_CACHE_VERSION, "fonts": dict(_probe_disk)},
+            ensure_ascii=False,
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging.write_text(payload, "utf-8")
+        staging.replace(target)
+    except (OSError, RuntimeError, ValueError):  # pragma: no cover - unwritable dir
+        return
+
+
+def _file_stamp(path: str) -> tuple[int, int] | None:
+    """Size and mtime, the pair that decides whether a stored probe is still valid."""
+
+    try:
+        stat = Path(path).stat()
+    except OSError:
+        return None
+    return (stat.st_size, stat.st_mtime_ns)
+
+
+def _probe_font_file(path: str) -> tuple[str, str, bool]:
     """Open a face once and read both its name and its CJK coverage.
 
     Opening the file is by far the expensive part of an inventory scan, so name and
-    glyph coverage share a single :class:`~PIL.ImageFont.FreeTypeFont` instance.
+    glyph coverage share a single :class:`~PIL.ImageFont.FreeTypeFont` instance. That
+    face deliberately stays out of the face cache: a scan touches hundreds of files and
+    only a handful are ever drawn with.
     """
 
     fallback = Path(path).stem
@@ -470,6 +618,28 @@ def _probe_font(path: str) -> tuple[str, str, bool]:
     except Exception:  # pragma: no cover - fonts without a name table
         family, style = (fallback, "")
     return (str(family or fallback), str(style or ""), _compare_glyph(font, _CJK_PROBE))
+
+
+@functools.lru_cache(maxsize=1024)
+def _probe_font(path: str) -> tuple[str, str, bool]:
+    """Name and CJK coverage for one face, remembered in RAM and across restarts.
+
+    Probing a few hundred system faces is ~2 s of pure disk IO on a cold cache, and it
+    used to be paid on every boot. The record is keyed by size + mtime, so replacing a
+    font file re-probes it.
+    """
+
+    global _probe_disk_dirty
+    stamp = _file_stamp(path)
+    records = _probe_cache()
+    stored = records.get(path)
+    if stamp is not None and stored is not None and stored[:2] == [stamp[0], stamp[1]]:
+        return (str(stored[2]), str(stored[3]), bool(stored[4]))
+    family, style, cjk = _probe_font_file(path)
+    if stamp is not None:
+        records[path] = [stamp[0], stamp[1], family, style, cjk]
+        _probe_disk_dirty = True
+    return (family, style, cjk)
 
 
 def describe_font(path: str) -> tuple[str, str]:
@@ -486,11 +656,18 @@ def font_covers_cjk(path: str) -> bool:
 
 
 def reset_font_inventory() -> None:
-    """Forget the cached inventory so the next lookup rescans the disk."""
+    """Forget every cached font fact so the next lookup rescans the disk.
 
-    global _inventory
+    Open faces go too: 「download_font」 can replace a file in place, and an inventory
+    reset is the only signal we get that the bytes behind a path may have changed.
+    """
+
+    global _inventory, _probe_disk, _probe_disk_dirty
     _inventory = None
     _probe_font.cache_clear()
+    _probe_disk = None
+    _probe_disk_dirty = False
+    clear_loaded_fonts()
 
 
 def _system_font_paths() -> list[Path]:
@@ -521,13 +698,14 @@ def _grouped_sources() -> tuple[tuple[str, list[Path]], ...]:
 def font_inventory(*, refresh: bool = False) -> tuple[FontEntry, ...]:
     """Every face we can offer in a picker, best-known ones first."""
 
-    global _inventory
+    global _inventory, _probe_disk_dirty
     if refresh:
         reset_font_inventory()
     elif _inventory is not None:
         return _inventory
     entries: list[FontEntry] = []
     seen: set[str] = set()
+    probed: set[str] = set()
     for source, paths in _grouped_sources():
         bucket: list[FontEntry] = []
         for path in paths:
@@ -535,6 +713,7 @@ def font_inventory(*, refresh: bool = False) -> tuple[FontEntry, ...]:
             if key in seen:
                 continue
             seen.add(key)
+            probed.add(str(path))
             family, style, cjk = _probe_font(str(path))
             bucket.append(
                 FontEntry(path=path, family=family, style=style, source=source, cjk=cjk)
@@ -543,6 +722,15 @@ def font_inventory(*, refresh: bool = False) -> tuple[FontEntry, ...]:
             # CJK-capable faces first: 配字 and 水印 almost always need Chinese glyphs.
             bucket.sort(key=lambda item: (not item.cjk, item.label.casefold()))
         entries.extend(bucket)
+    # A full scan is the one moment we know which faces still exist, so records for fonts
+    # that were uninstalled get dropped instead of accumulating forever.
+    records = _probe_cache()
+    stale = [key for key in records if key not in probed]
+    if stale:
+        for key in stale:
+            records.pop(key, None)
+        _probe_disk_dirty = True
+    _flush_probe_cache()
     _inventory = tuple(entries[:MAX_LISTED_FONTS])
     return _inventory
 
@@ -762,6 +950,9 @@ __all__ = [
     "BUNDLED_FONT_DIR",
     "FONT_DOWNLOAD_TIMEOUT",
     "FONT_SUFFIXES",
+    "MAX_CACHED_FACES",
+    "MAX_CACHED_FONT_FAILURES",
+    "MAX_CACHED_SIZES_PER_FACE",
     "MAX_FONT_BYTES",
     "MAX_LISTED_FONTS",
     "MONO_CANDIDATES",
@@ -772,6 +963,7 @@ __all__ = [
     "FontEntry",
     "FontResolveError",
     "bundled_fonts",
+    "clear_loaded_fonts",
     "describe_font",
     "download_font",
     "downloaded_fonts",
@@ -786,6 +978,7 @@ __all__ = [
     "is_font_url",
     "load_font",
     "load_symbol_font",
+    "loaded_font_stats",
     "reset_font_inventory",
     "resolve_font_spec",
     "set_font_cache_dir",
