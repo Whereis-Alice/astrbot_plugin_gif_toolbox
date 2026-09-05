@@ -8,7 +8,7 @@
 
 `GIF` · `APNG` · `WebP` · `PNG` · `JPEG` · `MP4` · `WebM`
 
-![version](https://img.shields.io/badge/version-v3.3.0-6f7cff?style=flat-square)
+![version](https://img.shields.io/badge/version-v3.3.1-6f7cff?style=flat-square)
 ![astrbot](https://img.shields.io/badge/AstrBot-%3E%3D4.16%2C%3C5-4aa8ff?style=flat-square)
 ![python](https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-ff8f6b?style=flat-square)
@@ -517,6 +517,14 @@ webapi.py            WebUI 后端（15 条路由、52 个操作、内存素材�
 pages/toolbox/       WebUI 前端（原生 JS，8 个视图）
 tests/               10 个测试模块、389 项测试
 ```
+
+## v3.3.1 有什么变化
+
+一个补丁：WebUI 的两个搜索框（指令表、工作台操作库）打不出中文。这两个框在每次 `input` 事件里
+都会被整块重建，拼音候选还没上屏，承载它的节点就已经被换掉，组词直接中断 —— 英文能打是因为
+字符敲下去就是最终值。现在改成局部重绘（只换结果列表和命中数），输入框始终是同一个节点。
+另外，组词途中按 Esc 属于"撤候选词"，不再顺手关掉浮层。各操作的参数输入框（配字文本、水印文字等）
+本来就不受影响。
 
 ## v3.3.0 有什么变化
 

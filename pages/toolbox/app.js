@@ -557,33 +557,41 @@ function pipelineOps() {
   return (state.meta.ops || []).filter((op) => op.kind === "single" || op.kind === "text");
 }
 
-function opPickerHtml() {
-  const query = state.opQuery.trim().toLowerCase();
+/** 分类胶囊。单独拆出来，重绘筛选时只换这一块。 */
+function opChipsHtml() {
   const cat = state.opCat || "all";
   const cats = ["all", ...Object.keys(CATEGORY_LABEL)];
-  const chips = cats
+  return cats
     .map((key) => `<button type="button" class="chip${cat === key ? " is-active" : ""}" data-act="op-cat" data-cat="${key}">${esc(key === "all" ? "全部" : CATEGORY_LABEL[key])}</button>`)
     .join("");
+}
 
+/** 当前分类 + 关键词命中的操作按钮。 */
+function opListHtml() {
+  const query = state.opQuery.trim().toLowerCase();
+  const cat = state.opCat || "all";
   const matches = pipelineOps().filter((op) => {
     if (cat !== "all" && op.category !== cat) return false;
     if (!query) return true;
     return (op.label + " " + op.key + " " + op.summary).toLowerCase().includes(query);
   });
 
-  const buttons = matches.length
-    ? matches
-        .map((op) => `<button type="button" class="op-btn" data-act="add-step" data-op="${esc(op.key)}" title="${esc(op.summary)}">
+  if (!matches.length) {
+    return `<div class="empty" style="grid-column:1/-1"><strong>没有匹配的操作</strong><span>换个关键词试试，或切到别的分类。</span></div>`;
+  }
+  return matches
+    .map((op) => `<button type="button" class="op-btn" data-act="add-step" data-op="${esc(op.key)}" title="${esc(op.summary)}">
           <b>${esc(op.label)}${op.kind === "text" ? " ⌨" : ""}</b>
           <small>${esc(op.summary)}</small>
         </button>`)
-        .join("")
-    : `<div class="empty" style="grid-column:1/-1"><strong>没有匹配的操作</strong><span>换个关键词试试，或切到别的分类。</span></div>`;
+    .join("");
+}
 
+function opPickerHtml() {
   return `<div class="op-region" id="op-region">
       <input type="search" id="op-search" value="${esc(state.opQuery)}" placeholder="搜到即用：加速 / 描边 / 字符画…" spellcheck="false" />
-      <div class="chips tight">${chips}</div>
-      <div class="op-picker">${buttons}</div>
+      <div class="chips tight" id="op-cats">${opChipsHtml()}</div>
+      <div class="op-picker">${opListHtml()}</div>
     </div>`;
 }
 
@@ -931,38 +939,30 @@ function closeStudioOverlays() {
   return had;
 }
 
-/** 只重绘操作库的搜索区，避免整页重排把焦点和滚动位置抖掉。 */
-function repaintOpRegion({ focus = false } = {}) {
+/**
+ * 只刷新操作库的分类高亮与结果列表，绝不动 #op-search 这个节点本身。
+ * 早先这里是整块 replaceWith：每敲一个字符搜索框就被换成新节点，
+ * 中文输入法的拼音候选还没上屏就被打断，结果只能输英文（现在改成局部重绘）。
+ */
+function repaintOpFilters() {
   const region = $("#op-region");
   if (!region) return;
-  const before = $("#op-search");
-  const caret = before ? before.selectionStart : null;
+  const chips = region.querySelector("#op-cats");
+  if (chips) chips.innerHTML = opChipsHtml();
   const picker = region.querySelector(".op-picker");
-  const scrolled = picker ? picker.scrollTop : 0;
-  const wrap = document.createElement("div");
-  wrap.innerHTML = opPickerHtml();
-  const next = wrap.firstElementChild;
-  if (!next) return;
-  region.replaceWith(next);
-  const nextPicker = next.querySelector(".op-picker");
-  if (nextPicker) nextPicker.scrollTop = scrolled;
-  wireOpSearch();
-  if (!focus) return;
-  const box = $("#op-search");
-  if (!box) return;
-  box.focus();
-  if (caret !== null && caret !== undefined) {
-    try { box.setSelectionRange(caret, caret); } catch { /* 某些输入类型不支持 */ }
-  }
+  if (!picker) return;
+  picker.innerHTML = opListHtml();
+  picker.scrollTop = 0;
 }
 
 function wireOpSearch() {
   const search = $("#op-search");
   if (!search || search.dataset.wired) return;
   search.dataset.wired = "1";
+  // 输入法组词途中也照常筛选：这里只换列表，输入框自己不会被重建。
   search.addEventListener("input", () => {
     state.opQuery = search.value;
-    repaintOpRegion({ focus: true });
+    repaintOpFilters();
   });
 }
 
@@ -1501,7 +1501,8 @@ function zoomAsset(token) {
  * Command reference
  * ========================================================================== */
 
-RENDERERS.commands = () => {
+/** 指令表的表体。与视图外壳拆开，好让搜索时只换 <tbody>。 */
+function commandRowsHtml() {
   const query = state.cmdQuery.trim().toLowerCase();
   const catalog = state.meta.catalog;
   let rows = "";
@@ -1527,37 +1528,52 @@ RENDERERS.commands = () => {
   }
 
   if (!rows) rows = `<tr><td colspan="3">${emptyState("没有匹配的指令", "试试「加速」「拼图」「字符画」这类关键词。")}</td></tr>`;
+  return { rows, shown, query };
+}
+
+RENDERERS.commands = () => {
+  const catalog = state.meta.catalog;
+  const { rows, shown, query } = commandRowsHtml();
 
   return `<div class="viewbar">
       <span class="eyebrow">Commands</span>
       <strong>聊天指令</strong>
       <small>共 ${catalog.command_count} 条，分 ${catalog.category_count} 类；发指令时带不带前缀都认。</small>
       <span class="spacer"></span>
-      <span class="badge${query ? " accent" : ""}">命中 ${shown}</span>
+      <span class="badge${query ? " accent" : ""}" id="cmd-hits">命中 ${shown}</span>
       <input type="text" id="cmd-search" class="bar-search" value="${esc(state.cmdQuery)}" placeholder="搜索指令、别名或说明…" spellcheck="false" />
     </div>
     <section class="panel fill">
       <div class="table-wrap">
         <table class="cmd">
           <thead><tr><th style="width:130px">指令</th><th>用法与说明</th><th style="width:230px">别名</th></tr></thead>
-          <tbody>${rows}</tbody>
+          <tbody id="cmd-rows">${rows}</tbody>
         </table>
       </div>
     </section>`;
 };
 
+/** 搜索时只替换表体与命中数，#cmd-search 节点原地保留。 */
+function repaintCommandRows() {
+  const body = $("#cmd-rows");
+  if (!body) return;
+  const { rows, shown, query } = commandRowsHtml();
+  body.innerHTML = rows;
+  const hits = $("#cmd-hits");
+  if (!hits) return;
+  hits.textContent = "命中 " + shown;
+  hits.classList.toggle("accent", !!query);
+}
+
 RENDERERS["commands:after"] = () => {
   const box = $("#cmd-search");
-  if (!box) return;
+  if (!box || box.dataset.wired) return;
+  box.dataset.wired = "1";
+  // 以前这里是 render("commands")：整页重绘会把搜索框换成新节点，
+  // 中文输入法组词被打断，只能敲英文。现在改成局部重绘，组词全程不受影响。
   box.addEventListener("input", () => {
     state.cmdQuery = box.value;
-    const pos = box.selectionStart;
-    render("commands");
-    const next = $("#cmd-search");
-    if (next) {
-      next.focus();
-      next.setSelectionRange(pos, pos);
-    }
+    repaintCommandRows();
   });
 };
 
@@ -2382,7 +2398,7 @@ function onViewClick(event) {
       break;
     case "op-cat":
       state.opCat = trigger.dataset.cat || "all";
-      repaintOpRegion();
+      repaintOpFilters();
       break;
     case "add-step":
       if (trigger.dataset.op) addStep(trigger.dataset.op);
@@ -2533,6 +2549,8 @@ function wireEvents() {
   }
 
   document.addEventListener("keydown", (event) => {
+    // 输入法组词途中的 Esc 属于"取消候选"，不该顺手把浮层也关掉。
+    if (event.isComposing) return;
     if (event.key === "Escape") {
       closeThemeMenu();
       const box = $(".lightbox");

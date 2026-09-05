@@ -1,3 +1,28 @@
+## v3.3.1 - 2026-09-05
+
+WebUI 里有两个搜索框打不出中文。不是编码问题也不是输入法问题：这两个框在每一次 `input` 事件里
+都会被整块重建，拼音候选还没上屏，承载它的 DOM 节点就已经被换成新的，组词过程直接中断。
+英文能打是因为字符敲下去就已经是最终值，节点重建后又从 state 里读回来了 —— 于是表现成
+"只能输英文"。
+
+### 修复
+
+- **指令表搜索框**（`#cmd-search`）。原先 `input` 里直接调 `render("commands")`，而 `render()` 是
+    `root.innerHTML = fn()`，整页重排把输入框换成新节点，再用 `focus()` + `setSelectionRange()`
+    把光标挪回原位 —— 光标救得回来，组词状态救不回来。现在表体拆成 `commandRowsHtml()`，
+    新增 `repaintCommandRows()` 只重写 `<tbody id="cmd-rows">` 和命中数徽章，输入框原地不动。
+- **工作台操作库搜索框**（`#op-search`）。原先 `repaintOpRegion()` 用 `region.replaceWith(next)`
+    换掉整个 `#op-region`，搜索框正在里面。现在 `opPickerHtml()` 拆成 `opChipsHtml()` +
+    `opListHtml()`，`repaintOpFilters()` 只写 `#op-cats` 与 `.op-picker` 两处 innerHTML；
+    那套抢救焦点与光标位置的代码一并删掉，因为已经没有东西会丢焦点了。
+- **组词途中按 Esc 不再关浮层**。全局 `keydown` 加 `event.isComposing` 早退。按 Esc 撤掉拼音候选
+    是输入法的日常操作，以前会连带把操作库浮层或灯箱一起关掉。
+
+### 不受影响的部分
+
+- 各操作的参数输入框（配字文本、水印文字、颜色十六进制框等）本来就能输入中文：它们走
+    `onFieldEvent`，只写 state 不触发重绘，节点从头到尾是同一个。这次动的只有两个搜索框。
+
 ## v3.3.0 - 2026-08-29
 
 内存与超时的根因修复，没有新指令。起因是在一台 2 核 / 1.6 GB 的 VPS 上用 cgroup `memory.peak` 实测：

@@ -1,7 +1,7 @@
 name: astrbot_plugin_gif_toolbox
 display_name: 爱丽丝的GIF工具箱
 desc: 54 条指令 + Dashboard 工具箱 WebUI 的一站式图片 / 动图工作台：变速倒放回旋、抽帧补帧、裁剪截取瘦身、格式互转、29 种滤镜、字符画、配字水印、拼图切图、精灵图与视频互转，全部支持 GIF / APNG / WebP / PNG / JPEG / MP4。
-version: v3.3.0
+version: v3.3.1
 author: Whereis-Alice (fork of shskjw)
 repo: https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox
 upstream_repo: https://github.com/shskjw/astrbot_plugin_gifcaijian
