@@ -79,7 +79,7 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.4.2"
+PLUGIN_VERSION = "v3.4.3"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
@@ -1338,6 +1338,7 @@ class GifToolboxPlugin(Star):
                     settings.media_options(),
                     settings.animation_output_format,
                     settings.video_max_duration_seconds,
+                    dither=settings.video_gif_dither,
                 )
             finally:
                 if temporary:

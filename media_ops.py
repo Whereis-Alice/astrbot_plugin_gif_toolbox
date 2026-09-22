@@ -11,6 +11,7 @@ See LICENSE for the complete license text.
 from __future__ import annotations
 
 import io
+import math
 import time
 import warnings
 from collections.abc import Iterable, Iterator
@@ -47,6 +48,10 @@ class MediaOptions:
     #: typical chat GIF (300x300x30) is 2.7.  This is the single limit that
     #: stops one message from OOM-killing a small VPS.
     max_pixel_budget_mpx: float = 32.0
+    auto_compress: bool = True
+    compression_target_bytes: int = 0  # 0 follows the hard output limit.
+    compression_min_scale: float = 0.45
+    compression_min_colors: int = 128
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +298,9 @@ def _palette_frame(frame: Image.Image, colors: int, reserve_alpha: bool) -> Imag
     """Quantize one RGBA frame for GIF, reserving index 255 for alpha if needed."""
 
     if not reserve_alpha:
-        return frame.convert(
+        # Quantizing RGBA directly selects fast octree, causing visible colour
+        # bands even with 256 slots. Opaque frames should use RGB median cut.
+        return frame.convert("RGB").convert(
             "P",
             palette=Image.Palette.ADAPTIVE,
             colors=max(2, min(256, colors)),
@@ -363,6 +370,22 @@ def _iter_prepared_frames(frames: list[Image.Image], scale: float) -> Iterator[I
         yield frame
 
 
+@dataclass(frozen=True)
+class _PreparedFrameTail:
+    """PNG inspects append_images twice; a one-shot generator loses all frames.
+
+    Recreate the bounded iterator instead of retaining another full frame list.
+    """
+
+    frames: list[Image.Image]
+    scale: float
+
+    def __iter__(self) -> Iterator[Image.Image]:
+        prepared = _iter_prepared_frames(self.frames, self.scale)
+        next(prepared)
+        return prepared
+
+
 def _encode_animation_once(
     frames: list[Image.Image],
     durations: list[int],
@@ -391,7 +414,7 @@ def _encode_animation_once(
                 "append_images": palette_frames,
                 "duration": duration_arg,
                 "loop": max(0, int(loop)),
-                "disposal": 2,
+                "disposal": 2 if reserve_alpha else 1,
                 "optimize": False,
             }
             if reserve_alpha:
@@ -403,7 +426,7 @@ def _encode_animation_once(
                 output,
                 format="PNG",
                 save_all=True,
-                append_images=prepared,
+                append_images=_PreparedFrameTail(frames, scale),
                 duration=duration_arg,
                 loop=max(0, int(loop)),
                 disposal=2,
@@ -463,49 +486,59 @@ def encode_animation(
         raise MediaOperationError("没有可写入的动画帧")
 
     budget_scale = _encode_budget_scale(frames, options)
-    ladder = (
-        (1.0, options.gif_max_colors),
-        (0.85, min(options.gif_max_colors, 160)),
-        (0.70, min(options.gif_max_colors, 96)),
-        (0.55, min(options.gif_max_colors, 64)),
-        (0.45, min(options.gif_max_colors, 48)),
-    )
-    last_result = b""
-    was_reduced = budget_scale < 1.0
-    for scale, colors in ladder:
+    best = b""
+    best_reduced = budget_scale < 1.0
+    rung_seconds = 0.0
+    target = compression_target(options)
+    for scale, colors in compression_ladder(options, output_format):
+        remaining = remaining_seconds()
+        if best and len(best) <= options.max_output_bytes and remaining is not None and remaining <= max(2.0, rung_seconds + 0.5):
+            break
         check_deadline()
+        started = time.monotonic()
         result = _encode_animation_once(
             frames, durations, output_format, colors, loop, scale * budget_scale
         )
-        last_result = result
-        if len(result) <= options.max_output_bytes:
-            return result, was_reduced
-        was_reduced = True
+        rung_seconds = max(rung_seconds, time.monotonic() - started)
+        reduced = budget_scale < 1.0 or scale < 1.0 or colors < options.gif_max_colors
+        if not best or len(result) < len(best):
+            best, best_reduced = result, reduced
+        if len(result) <= target:
+            return result, reduced
 
-    # Every quality rung busted the budget. Halving the frame count is the last
-    # lever that still returns something playable.
-    if len(frames) >= 16:
-        check_deadline()
-        keep = _sample_indices(len(frames), max(8, len(frames) // 2))
-        result = _encode_animation_once(
-            [frames[index] for index in keep],
-            [durations[index] for index in keep],
-            output_format,
-            min(options.gif_max_colors, 48),
-            loop,
-            0.45 * budget_scale,
+    if over_budget == "allow" or len(best) <= options.max_output_bytes:
+        return best, best_reduced
+    if not options.auto_compress:
+        raise MediaOperationError(
+            f"自动压缩已关闭，结果 {_size_text(len(best))} 超过 {_size_text(options.max_output_bytes)} 输出上限；"
+            "请降低尺寸/帧率、开启 animation_auto_compress，或调大 max_output_mb"
         )
-        if len(result) <= options.max_output_bytes:
-            return result, True
-        if len(result) < len(last_result):
-            last_result = result
-
-    if over_budget == "allow":
-        return last_result, True
     raise MediaOperationError(
-        f"已压到 {_size_text(len(last_result))}，仍超过 {_size_text(options.max_output_bytes)} 上限；"
+        f"已压到 {_size_text(len(best))}，仍超过 {_size_text(options.max_output_bytes)} 上限；"
         "试试更短的动图、更少的帧，或调大 max_output_mb"
     )
+
+
+def compression_target(options: MediaOptions) -> int:
+    if not options.auto_compress:
+        return options.max_output_bytes
+    return min(options.max_output_bytes, options.compression_target_bytes or options.max_output_bytes)
+
+
+def compression_ladder(options: MediaOptions, output_format: str = "GIF") -> tuple[tuple[float, int], ...]:
+    """Prefer keeping colours and timing; never silently drop animation frames."""
+    colors = max(8, min(256, options.gif_max_colors))
+    if not options.auto_compress:
+        return ((1.0, colors),)
+    minimum = max(0.2, min(1.0, options.compression_min_scale))
+    scales = list(dict.fromkeys([1.0, *(s for s in (0.85, 0.70, 0.55, 0.45) if s > minimum), minimum]))
+    plans = [(s, colors) for s in scales]
+    if output_format.upper() == "GIF":
+        floor = min(colors, max(8, options.compression_min_colors))
+        plans += [(minimum, c) for c in (192, 160, 128, 96, 64, 48, 32, 16, 8) if floor < c < colors]
+        if floor < colors:
+            plans.append((minimum, floor))
+    return tuple(plans)
 
 
 def change_gif_speed(
@@ -1163,17 +1196,24 @@ def video_to_animation(
     options: MediaOptions,
     output_format: str,
     max_duration_seconds: float,
+    dither: str = "bayer",
 ) -> tuple[bytes, str]:
-    """Extract a bounded clip from a local video with imageio/FFmpeg."""
+    """Extract a bounded clip, preferring the streaming global-palette GIF path."""
 
-    if imageio is None:
-        raise MediaOperationError("缺少 imageio[ffmpeg]，无法处理视频")
     if not source.is_file():
         raise MediaOperationError("视频文件不存在")
-    if not 0.1 <= scale <= 1.0:
+    if not math.isfinite(scale) or not 0.1 <= scale <= 1.0:
         raise MediaOperationError("缩放比例必须在 0.1 到 1.0 之间")
-    if fps < 1 or fps > 60:
+    if not math.isfinite(fps) or not 1 <= fps <= 60:
         raise MediaOperationError("帧率必须在 1 到 60 之间")
+    # Lazy imports: ffmpeg_ops itself imports the shared MediaOptions above.
+    from . import ffmpeg_ops
+    from .video_gif import clip_window, conversion_note, convert_video_gif
+
+    if output_format.upper() == "GIF" and ffmpeg_ops.available():
+        return convert_video_gif(source, start_seconds, end_seconds, fps, scale, options, max_duration_seconds, dither)
+    if imageio is None:
+        raise MediaOperationError("缺少 imageio[ffmpeg]，无法处理视频")
 
     reader = None
     try:
@@ -1181,40 +1221,33 @@ def video_to_animation(
         metadata = reader.get_meta_data()
         source_fps = float(metadata.get("fps") or 30)
         duration = float(metadata.get("duration") or 0)
-        if duration <= 0:
-            raise MediaOperationError("无法读取视频时长")
-        start = max(0.0, start_seconds)
-        if start >= duration:
-            raise MediaOperationError("开始时间超出视频时长")
-        end = min(duration, end_seconds if end_seconds is not None else duration)
-        end = min(end, start + max_duration_seconds)
-        if end <= start:
-            raise MediaOperationError("视频时间范围无效")
-
-        target_fps = min(source_fps, float(fps))
-        step = max(1, round(source_fps / target_fps))
+        start, span = clip_window(duration, start_seconds, end_seconds, max_duration_seconds)
+        if not math.isfinite(source_fps) or source_fps <= 0:
+            raise MediaOperationError("无法读取视频帧率")
+        target_fps = min(source_fps, float(fps), 50.0, options.max_frames / span)
+        count = max(1, min(options.max_frames, round(span * target_fps)))
         frames: list[Image.Image] = []
-        for index, frame in enumerate(reader):
-            current = index / source_fps
-            if current < start:
-                continue
-            if current > end:
-                break
-            if index % step:
-                continue
-            frames.append(fit_within(Image.fromarray(frame), options.max_side))
-            if len(frames) >= options.max_frames:
-                break
-        if not frames:
-            raise MediaOperationError("指定时间范围内没有可用视频帧")
+        memory_scaled = False
+        for index in range(count):
+            check_deadline()
+            source_index = min(max(0, math.ceil(duration * source_fps) - 1), round((start + index * span / count) * source_fps))
+            frame = Image.fromarray(reader.get_data(source_index))
+            ratio = min(scale, options.max_side / max(frame.size))
+            budget_ratio = min(1.0, (pixel_budget_pixels(options) / (frame.width * frame.height * count)) ** 0.5)
+            memory_scaled |= budget_ratio < ratio
+            ratio = min(ratio, budget_ratio)
+            frames.append(frame.resize((max(1, int(frame.width * ratio)), max(1, int(frame.height * ratio))), _resample()).convert("RGBA"))
+        # Round cumulative timestamps, not each duration: 12 FPS needs 80/90ms
+        # GIF delays, otherwise an error accumulates on every frame.
+        unit = 10 if output_format.upper() == "GIF" else 1
+        stamps = [round(index * max(span * 1000, count * 20) / count / unit) * unit for index in range(count + 1)]
         output, reduced = encode_animation(
             frames,
-            [max(20, round(1000 / target_fps))] * len(frames),
+            [stamps[index + 1] - stamps[index] for index in range(count)],
             options,
             output_format,
         )
-        suffix = "，已自动压缩" if reduced else ""
-        return output, f"✅ 视频转换完成（{len(frames)} 帧，{target_fps:.1f} FPS）{suffix}"
+        return output, conversion_note(output, reduced=reduced or memory_scaled, options=options, details="Pillow 编码")
     except MediaOperationError:
         raise
     except Exception as exc:

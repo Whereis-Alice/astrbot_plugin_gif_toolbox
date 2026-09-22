@@ -232,10 +232,16 @@ def _invoke(
     # waste, and on a small host it is waste that competes for RAM with the retry.
     remaining = remaining_seconds()
     if remaining is not None:
-        limit = max(1.0, min(float(limit), remaining))
+        limit = max(0.001, min(float(limit), remaining))
     command = [executable, "-hide_banner", "-nostdin", "-loglevel", loglevel, *arguments]
-    gate.acquire()
+    if not gate.acquire(timeout=max(0.001, float(limit))):
+        check_deadline()
+        raise MediaOperationError(f"{label}排队超时，请稍后重试")
     try:
+        check_deadline()
+        remaining = remaining_seconds()
+        if remaining is not None:
+            limit = min(float(limit), max(0.001, remaining))
         completed = subprocess.run(
             command,
             stdin=subprocess.DEVNULL,

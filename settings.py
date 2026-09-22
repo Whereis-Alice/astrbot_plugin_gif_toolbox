@@ -6,6 +6,7 @@ Licensed under the GNU Affero General Public License v3.0 or later.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -45,7 +46,7 @@ def as_int(value: Any, default: int, minimum: int, maximum: int) -> int:
 
     try:
         result = int(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return max(minimum, min(maximum, result))
 
@@ -56,6 +57,8 @@ def as_float(value: Any, default: float, minimum: float, maximum: float) -> floa
     try:
         result = float(value)
     except (TypeError, ValueError):
+        return default
+    if not math.isfinite(result):
         return default
     return max(minimum, min(maximum, result))
 
@@ -98,6 +101,11 @@ class RuntimeSettings:
     max_pixel_budget_mpx: float
     render_max_concurrency: int
     max_output_bytes: int
+    animation_auto_compress: bool
+    animation_target_bytes: int
+    animation_min_scale: float
+    animation_min_colors: int
+    video_gif_dither: str
     max_forward_parts: int
     max_multi_images: int
     default_speed_factor: float
@@ -138,6 +146,10 @@ class RuntimeSettings:
             gif_max_colors=self.gif_max_colors,
             max_output_bytes=self.max_output_bytes,
             max_pixel_budget_mpx=self.max_pixel_budget_mpx,
+            auto_compress=self.animation_auto_compress,
+            compression_target_bytes=self.animation_target_bytes,
+            compression_min_scale=self.animation_min_scale,
+            compression_min_colors=self.animation_min_colors,
         )
 
 
@@ -182,6 +194,11 @@ def resolve_settings(config: Mapping[str, Any] | Any, theme_keys: tuple[str, ...
             8,
         ),
         max_output_bytes=int(max_output_mb * 1024 * 1024),
+        animation_auto_compress=as_bool(config_value(config, "animation_auto_compress", True), True),
+        animation_target_bytes=int(as_float(config_value(config, "animation_target_mb", 3.0), 3.0, 0.1, 60.0) * 1024 * 1024),
+        animation_min_scale=as_float(config_value(config, "animation_min_scale", 0.45), 0.45, 0.2, 1.0),
+        animation_min_colors=as_int(config_value(config, "animation_min_colors", 128), 128, 8, 256),
+        video_gif_dither=as_choice(config_value(config, "video_gif_dither", "bayer"), "bayer", DITHER_KEYS),
         max_forward_parts=as_int(
             config_value(config, "max_forward_parts", DEFAULT_MAX_FORWARD_PARTS),
             DEFAULT_MAX_FORWARD_PARTS,

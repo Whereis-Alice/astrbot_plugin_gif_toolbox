@@ -8,8 +8,32 @@
   "max_output_mb": {
     "description": "输出结果的体积上限（MB）",
     "type": "float",
-    "hint": "生成结果超过此值时会自动降采样、减帧或降色重试。",
+    "hint": "输出动图的硬上限，不是期望体积。自动压缩关闭时超限会提示，不会偷偷降质；开启时在质量下限内重试。视频文件沿用各自的导出预算。",
     "default": 10
+  },
+  "animation_auto_compress": {
+    "description": "动图输出：自动控制文件大小",
+    "type": "bool",
+    "hint": "开启：超过目标体积时，先缩小画面，最后才减少颜色，不额外丢帧。关闭：不再为体积降低质量；尺寸、帧数、内存安全限制仍生效，超过输出硬上限会提示失败。手动「动图瘦身」不受此开关影响。",
+    "default": true
+  },
+  "animation_target_mb": {
+    "description": "动图输出：期望体积（MB）",
+    "type": "float",
+    "hint": "仅在自动压缩开启时生效，默认争取压到 3MB。不是保证值：达到质量下限或时间不足就停止；只要未超过 max_output_mb 仍可返回。有效目标不会大于输出硬上限。",
+    "default": 3.0
+  },
+  "animation_min_scale": {
+    "description": "自动压缩：最小尺寸保留比例",
+    "type": "float",
+    "hint": "0.2~1.0，默认 0.45。相对按指令缩放和安全限制处理后的宽高；0.45 表示两边最多再缩到 45%，不是文件体积。填 1 表示不允许为压缩再缩尺寸。",
+    "default": 0.45
+  },
+  "animation_min_colors": {
+    "description": "自动压缩：最低保留颜色数",
+    "type": "int",
+    "hint": "8~256，默认 128。先尝试只缩尺寸，仍太大才减少 GIF 颜色。填 256 可禁止自动降色；gif_max_colors 本身较低时以它为准。APNG/WebP 不使用此项。",
+    "default": 128
   },
   "timeout_seconds": {
     "description": "单次处理超时（秒）",
@@ -26,7 +50,7 @@
   "max_frames": {
     "description": "动图帧数上限",
     "type": "int",
-    "hint": "超长动图会被截断，数值越大越吃内存。",
+    "hint": "动图处理的帧数上限。视频转动图超限会降低采样帧率，保留所选片段时长，不再提前截断。数值越大越吃资源。",
     "default": 160
   },
   "gif_max_colors": {
@@ -100,8 +124,28 @@
   "video_default_scale": {
     "description": "「视频转动图」默认缩放比例",
     "type": "float",
-    "hint": "0.1~1.0，相对原视频尺寸。",
+    "hint": "0.1~1.0，实际应用于原视频宽高。例如 1280×720 × 0.6 = 768×432；之后仍受长边上限与自动压缩约束。",
     "default": 0.6
+  },
+  "video_gif_dither": {
+    "description": "视频转 GIF：颜色过渡方式",
+    "type": "string",
+    "hint": "bayer：网点抖动，画质和体积较均衡（推荐）；sierra2_4a：渐变更细腻，但通常更大；none：无抖动，容易色带。仅用于启用 FFmpeg 时的视频转 GIF。GIF 最多 256 色，不能保证与原视频完全无色差。",
+    "default": "bayer",
+    "options": [
+      "bayer",
+      "sierra2_4a",
+      "floyd_steinberg",
+      "atkinson",
+      "none"
+    ],
+    "labels": [
+      "均衡网点（推荐）",
+      "细腻渐变（更大）",
+      "经典扩散",
+      "复古颗粒",
+      "无抖动（可能色带）"
+    ]
   },
   "animation_output_format": {
     "description": "动图默认输出容器",

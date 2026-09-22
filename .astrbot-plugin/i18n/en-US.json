@@ -10,8 +10,8 @@
       "hint": "Anything larger is rejected before decoding so the bot stays responsive."
     },
     "max_output_mb": {
-      "description": "Maximum size of the produced result (MB)",
-      "hint": "Oversized output is retried with downscaling, frame dropping and palette reduction."
+      "description": "Hard animation output limit (MB)",
+      "hint": "Oversized results are rejected when automatic compression is off. When on, retry within the configured quality floor. Video exports retain their separate budgets."
     },
     "timeout_seconds": {
       "description": "Per-request processing timeout (seconds)",
@@ -22,8 +22,8 @@
       "hint": "Input is scaled to fit this box before any processing."
     },
     "max_frames": {
-      "description": "Maximum number of animation frames",
-      "hint": "Longer animations are truncated; higher values use more memory."
+      "description": "Maximum animation frames",
+      "hint": "Video conversion lowers the sample rate to preserve the selected duration instead of truncating the clip. Higher counts cost more resources."
     },
     "gif_max_colors": {
       "description": "GIF palette size",
@@ -66,8 +66,8 @@
       "hint": "8-15 FPS is usually smooth enough."
     },
     "video_default_scale": {
-      "description": "Default scale for video-to-animation",
-      "hint": "0.1-1.0, relative to the source resolution."
+      "description": "Default video-to-animation scale",
+      "hint": "0.1–1.0 relative to original dimensions: 1280×720 at 0.6 becomes 768×432, before max_side and optional size compression."
     },
     "animation_output_format": {
       "description": "Default animation container",
@@ -148,6 +148,33 @@
     "webui_session_ttl_seconds": {
       "description": "How long WebUI assets are kept (seconds)",
       "hint": "Idle assets are released automatically after this period."
+    },
+    "animation_auto_compress": {
+      "description": "Automatically reduce animation file size",
+      "hint": "When enabled, resize first and reduce GIF colors only as a last resort. Never drops frames for file size. When disabled, oversized output is rejected, not degraded. Safety limits and explicit Shrink commands still apply."
+    },
+    "animation_target_mb": {
+      "description": "Preferred animation size (MB)",
+      "hint": "Default 3MB, used only with automatic compression. Best effort within quality and time limits, and never higher than max_output_mb. Results above this soft target may still be returned below the hard limit."
+    },
+    "animation_min_scale": {
+      "description": "Minimum size retained during compression",
+      "hint": "0.2–1.0; default 0.45. Relative to dimensions AFTER requested scaling and safety limits, not file size. Set to 1 to forbid additional resizing."
+    },
+    "animation_min_colors": {
+      "description": "Minimum GIF colors during compression",
+      "hint": "8–256; default 128. Try resizing with all colors first. Set 256 to forbid automatic color reduction; gif_max_colors takes precedence if lower. Not used for APNG/WebP."
+    },
+    "video_gif_dither": {
+      "description": "Video GIF gradient rendering",
+      "hint": "bayer balances quality and size; sierra2_4a produces finer gradients but larger files; none may show bands. Only affects FFmpeg video-to-GIF. GIF is limited to 256 colors.",
+      "labels": [
+        "Balanced ordered dithering",
+        "Fine gradients (larger)",
+        "Floyd–Steinberg",
+        "Atkinson",
+        "No dithering (banding risk)"
+      ]
     }
   },
   "pages": {
