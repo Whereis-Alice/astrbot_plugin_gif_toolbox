@@ -1,180 +1,271 @@
 {
   "metadata": {
     "display_name": "Alice's GIF Toolbox",
-    "short_desc": "52 chat commands plus a Dashboard studio for images and animations.",
-    "desc": "An image and animation workbench for AstrBot: 52 chat commands plus a Dashboard WebUI studio. Retime, reverse and boomerang animations, drop or interpolate frames, crop, trim and shrink, convert between containers, apply 29 filters, build character art, add captions and watermarks, tile collages, slice grids, and move between sprite sheets, GIF/APNG/WebP and MP4."
+    "short_desc": "Edit images, animations and short videos in chat or on the web.",
+    "desc": "Add captions, change animation speed and turn videos into GIFs in chat. Preview, edit frames and download results in the Dashboard workbench."
   },
   "config": {
-    "max_input_mb": {
-      "description": "Maximum size of a single input asset (MB)",
-      "hint": "Anything larger is rejected before decoding so the bot stays responsive."
+    "general": {
+      "description": "General",
+      "hint": "Avatars, playback speed and frame timing",
+      "enable_at_avatar": {
+        "description": "Use @ avatar",
+        "hint": "When no image is attached, try the mentioned user’s avatar on supported platforms."
+      },
+      "default_speed_factor": {
+        "description": "Default speed factor",
+        "hint": "With 2, 加速 plays twice as fast and 减速 takes twice as long. Applies when no factor is given."
+      },
+      "default_frame_duration_ms": {
+        "description": "Frame duration when composing (ms)",
+        "hint": "Shorter times play faster. At 100 ms, the animation plays 10 frames per second."
+      },
+      "more": {
+        "description": "More command defaults",
+        "hint": "Single images, sprite sheets and aging effects",
+        "default_gif_frames": {
+          "description": "Frames from one image",
+          "hint": "Number of frames to create from a single still image."
+        },
+        "default_grid_rows": {
+          "description": "Sprite sheet rows",
+          "hint": "Rows of frames from top to bottom. Applies only to 精灵图."
+        },
+        "default_grid_columns": {
+          "description": "Sprite sheet columns",
+          "hint": "Frames per row. The separate 切图 command still defaults to a 3 × 3 grid."
+        },
+        "age_default_times": {
+          "description": "Aging passes",
+          "hint": "More passes make the image look like it has been shared and recompressed more times."
+        }
+      }
     },
-    "max_output_mb": {
-      "description": "Hard animation output limit (MB)",
-      "hint": "Oversized results are rejected when automatic compression is off. When on, retry within the configured quality floor. Video exports retain their separate budgets."
+    "compression": {
+      "description": "Quality and compression",
+      "hint": "Animation format, file size and GIF colors",
+      "animation_output_format": {
+        "description": "Default animation format",
+        "hint": "Used for video and sprite sheet conversion. Existing animations usually keep their format.",
+        "labels": [
+          "GIF (widely supported)",
+          "APNG (full color and transparency)",
+          "WebP (often smaller)"
+        ]
+      },
+      "animation_auto_compress": {
+        "description": "Auto-compress",
+        "hint": "Above the target, try resizing before reducing GIF colors. The output limit and manual compression still apply when off."
+      },
+      "animation_target_mb": {
+        "description": "Target size (MB)",
+        "hint": "A best effort. Files may be larger if more compression would go below your quality limits."
+      },
+      "animation_min_scale": {
+        "description": "Minimum size ratio",
+        "hint": "0.45 allows each side to shrink to 45% of its size before compression. Use 1 to keep dimensions."
+      },
+      "animation_min_colors": {
+        "description": "Minimum GIF palette size",
+        "hint": "Set both this and the GIF color limit to 256 to prevent automatic color reduction."
+      },
+      "max_output_mb": {
+        "description": "Animation output limit (MB)",
+        "hint": "Larger results are rejected. Set this at or above the target and within your chat platform’s limit."
+      },
+      "gif_max_colors": {
+        "description": "GIF color limit",
+        "hint": "Keep 256 for most images. Fewer colors can save space but may cause banding."
+      },
+      "speed_allow_frame_drop": {
+        "description": "Skip frames",
+        "hint": "Skip frames to reach the requested speed when frame times cannot get any shorter."
+      },
+      "palette_default_dither": {
+        "description": "Palette command dithering",
+        "hint": "Applies to 调色板 only. Set video-to-GIF dithering under Video.",
+        "labels": [
+          "Balanced (Bayer)",
+          "Fine gradients (Sierra)",
+          "Floyd–Steinberg",
+          "Retro grain (Atkinson)",
+          "No dithering"
+        ]
+      }
     },
-    "timeout_seconds": {
-      "description": "Per-request processing timeout (seconds)",
-      "hint": "The task is abandoned with a notice once this elapses."
+    "video": {
+      "description": "Video",
+      "hint": "Video conversion, trimming and export",
+      "video_default_fps": {
+        "description": "Frames per second",
+        "hint": "Higher rates look smoother but often make larger files. Try 12 for chat."
+      },
+      "video_default_scale": {
+        "description": "Default scale",
+        "hint": "Applies to conversion and trimming. At 0.6, a 1280 × 720 video becomes 768 × 432."
+      },
+      "video_gif_dither": {
+        "description": "Video-to-GIF dithering",
+        "hint": "For FFmpeg conversions. Fine gradients often increase size. No dithering can cause banding.",
+        "labels": [
+          "Balanced (Bayer)",
+          "Fine gradients (Sierra)",
+          "Floyd–Steinberg",
+          "Retro grain (Atkinson)",
+          "No dithering"
+        ]
+      },
+      "video_max_duration_seconds": {
+        "description": "Maximum clip for animation (s)",
+        "hint": "Longest segment to convert. Use a shorter segment if you need a higher frame rate."
+      },
+      "video_clip_format": {
+        "description": "Default video format",
+        "hint": "Used for video clips and animation-to-video conversion. MP4 works well for sharing.",
+        "labels": [
+          "MP4 / H.264",
+          "WebM / VP9"
+        ]
+      },
+      "video_clip_max_seconds": {
+        "description": "Maximum video clip length (s)",
+        "hint": "Limits trimmed videos. Animation conversion has a separate duration limit."
+      }
     },
-    "max_side": {
-      "description": "Maximum length of the longest edge (pixels)",
-      "hint": "Input is scaled to fit this box before any processing."
+    "text": {
+      "description": "Text and fonts",
+      "hint": "Captions, watermarks and character art",
+      "text_font_path": {
+        "description": "Caption and watermark font",
+        "hint": "Enter a font path on the server, a font name or a direct font URL. Leave blank to try the character art font, then a system font."
+      },
+      "char_art_font_path": {
+        "description": "Character art font",
+        "hint": "Use a monospaced font file on the server or leave blank for automatic selection."
+      },
+      "char_art_default_width": {
+        "description": "Characters per line",
+        "hint": "More columns give finer detail but take longer to render."
+      }
     },
-    "max_frames": {
-      "description": "Maximum animation frames",
-      "hint": "Video conversion lowers the sample rate to preserve the selected duration instead of truncating the clip. Higher counts cost more resources."
+    "appearance": {
+      "description": "Interface and reference card",
+      "hint": "Web workbench and chat reference card",
+      "webui_enabled": {
+        "description": "Web workbench",
+        "hint": "Turn off Dashboard editing while keeping chat commands available."
+      },
+      "webui_theme": {
+        "description": "Default workbench theme",
+        "hint": "A theme already saved in the workbench takes priority. You can switch in the workbench.",
+        "labels": [
+          "Midnight",
+          "Aurora",
+          "Sakura",
+          "Blueprint",
+          "Paper",
+          "Sunset"
+        ]
+      },
+      "card_theme": {
+        "description": "Default reference card theme",
+        "hint": "Used by 工具箱. Try 工具箱 主题 极光 to request Aurora once.",
+        "labels": [
+          "Midnight",
+          "Aurora",
+          "Sakura",
+          "Blueprint",
+          "Paper",
+          "Sunset"
+        ]
+      },
+      "card_renderer": {
+        "description": "Reference card delivery",
+        "hint": "Automatic mode tries a bundled image, browser rendering, local drawing, then plain text.",
+        "labels": [
+          "Automatic (recommended)",
+          "Bundled image",
+          "Browser rendering",
+          "Local drawing",
+          "Plain text"
+        ]
+      }
     },
-    "gif_max_colors": {
-      "description": "GIF palette size",
-      "hint": "8-256. Smaller palettes are lighter but show more banding."
+    "performance": {
+      "description": "Performance and cache",
+      "hint": "File limits, concurrent tasks and retention",
+      "max_input_mb": {
+        "description": "Input size per file (MB)",
+        "hint": "Larger inputs are rejected. Even a small animation can use considerable memory when decoded."
+      },
+      "timeout_seconds": {
+        "description": "Processing timeout (s)",
+        "hint": "How long to wait for a regular task. FFmpeg also has its own time limit."
+      },
+      "images": {
+        "description": "Images and animations",
+        "hint": "Dimensions, frames, memory and image counts",
+        "max_side": {
+          "description": "Longest side (px)",
+          "hint": "Larger images are scaled down proportionally. Smaller values save memory at the expense of detail."
+        },
+        "max_frames": {
+          "description": "Frame limit",
+          "hint": "More frames need more memory. Video conversion lowers the frame rate to preserve clip duration."
+        },
+        "max_pixel_budget_mpx": {
+          "description": "Total pixels per task (millions)",
+          "hint": "Width × height × frames. Try lowering 32 to 16 on small servers. This may reduce dimensions or frame count."
+        },
+        "render_max_concurrency": {
+          "description": "Concurrent image tasks",
+          "hint": "Extra jobs wait in line. Keep 1 on small servers. FFmpeg has a separate limit."
+        },
+        "max_multi_images": {
+          "description": "Maximum images per request",
+          "hint": "Limits the images used for animation assembly and collages."
+        },
+        "max_forward_parts": {
+          "description": "Images per forwarded message",
+          "hint": "Limits images returned by frame extraction and grid splitting."
+        }
+      },
+      "ffmpeg": {
+        "description": "Video engine (FFmpeg)",
+        "hint": "Clipping, palette generation and conversion",
+        "ffmpeg_enabled": {
+          "description": "Use FFmpeg",
+          "hint": "Recommended. Turning this off disables features such as trimming. Video decoding may still use FFmpeg."
+        },
+        "ffmpeg_max_concurrency": {
+          "description": "Concurrent FFmpeg jobs",
+          "hint": "More simultaneous jobs use more CPU and memory. Try 1 on a small server."
+        },
+        "ffmpeg_timeout_seconds": {
+          "description": "FFmpeg timeout (s)",
+          "hint": "Stop a process after this time. Longer clips may need more time."
+        }
+      },
+      "cache": {
+        "description": "Workbench cache",
+        "hint": "Storage limit and expiry",
+        "webui_session_mb": {
+          "description": "Asset cache limit (MB)",
+          "hint": "Assets stay in memory. Older items may be evicted when full. Download results you want to keep."
+        },
+        "webui_session_ttl_seconds": {
+          "description": "Asset lifetime (s)",
+          "hint": "Counted from upload or creation. 3600 seconds is one hour. Restarts clear the cache."
+        }
+      }
     },
-    "max_forward_parts": {
-      "description": "Maximum images per forwarded message",
-      "hint": "Used by commands that emit many images, such as frame decomposition and grid slicing."
-    },
-    "max_multi_images": {
-      "description": "Maximum images accepted by multi-image commands",
-      "hint": "Applies to multi-image GIF assembly and collages."
-    },
-    "default_speed_factor": {
-      "description": "Default factor for speed up / slow down",
-      "hint": "Used when the command is sent without an explicit factor."
-    },
-    "default_grid_rows": {
-      "description": "Default row count for grid slicing",
-      "hint": "Combined with the column count to decide the slice density."
-    },
-    "default_grid_columns": {
-      "description": "Default column count for grid slicing",
-      "hint": "Rows x columns must stay within the forwarded-message limit."
-    },
-    "default_frame_duration_ms": {
-      "description": "Default per-frame duration when assembling animations (ms)",
-      "hint": "100 ms is roughly 10 FPS."
-    },
-    "default_gif_frames": {
-      "description": "Default frame count when turning one image into an animation",
-      "hint": "More frames means a larger file."
-    },
-    "video_max_duration_seconds": {
-      "description": "Maximum clip length for video-to-animation (seconds)",
-      "hint": "Longer clips are more likely to exceed the output size limit."
-    },
-    "video_default_fps": {
-      "description": "Default frame rate for video-to-animation",
-      "hint": "8-15 FPS is usually smooth enough."
-    },
-    "video_default_scale": {
-      "description": "Default video-to-animation scale",
-      "hint": "0.1–1.0 relative to original dimensions: 1280×720 at 0.6 becomes 768×432, before max_side and optional size compression."
-    },
-    "animation_output_format": {
-      "description": "Default animation container",
-      "hint": "Used when assembling animations from still images; existing animations keep their original container.",
-      "labels": [
-        "GIF (widest support)",
-        "APNG (true colour + alpha)",
-        "WebP (smallest files)"
-      ]
-    },
-    "speed_allow_frame_drop": {
-      "description": "Allow frame dropping for extreme speed-ups",
-      "hint": "With this off, very high factors may stall at the minimum per-frame duration."
-    },
-    "enable_at_avatar": {
-      "description": "Use the avatar of a mentioned user as input",
-      "hint": "When no image is attached but someone is mentioned, their avatar is fetched."
-    },
-    "age_default_times": {
-      "description": "Default number of recompression passes for the aging effect",
-      "hint": "More passes look older and blurrier."
-    },
-    "char_art_default_width": {
-      "description": "Default column count for character art",
-      "hint": "20-200. Wider output is more detailed but slower."
-    },
-    "char_art_font_path": {
-      "description": "Monospace font path for character art and cards",
-      "hint": "Leave empty to auto-detect a monospace CJK font on the host."
-    },
-    "card_theme": {
-      "description": "Default cheat-sheet card theme",
-      "hint": "Used when the help command is sent in chat.",
-      "labels": [
-        "Midnight — neon dark",
-        "Aurora — glass dark",
-        "Sakura — soft light",
-        "Blueprint — technical grid",
-        "Paper — print light",
-        "Sunset — warm dark"
-      ]
-    },
-    "card_renderer": {
-      "description": "Cheat-sheet card renderer",
-      "hint": "auto falls back through prerendered asset, headless browser, local raster and plain text; text sends the plain-text sheet only.",
-      "labels": [
-        "auto — fall back automatically (recommended)",
-        "asset — prerendered image only",
-        "html — headless browser",
-        "raster — local Pillow drawing",
-        "text — plain text only"
-      ]
-    },
-    "allow_private_network": {
-      "description": "Allow downloading assets from private or loopback addresses",
-      "hint": "Off by default to prevent SSRF. Enable only for a trusted in-network image host."
-    },
-    "webui_enabled": {
-      "description": "Enable the Dashboard toolbox WebUI",
-      "hint": "When off, no web routes are registered. Chat commands keep working."
-    },
-    "webui_theme": {
-      "description": "Default WebUI theme",
-      "hint": "Applied the first time the page opens; afterwards the in-page choice wins.",
-      "labels": [
-        "Midnight — neon dark",
-        "Aurora — glass dark",
-        "Sakura — soft light",
-        "Blueprint — technical grid",
-        "Paper — print light",
-        "Sunset — warm dark"
-      ]
-    },
-    "webui_session_mb": {
-      "description": "In-memory asset library budget for the WebUI (MB)",
-      "hint": "Assets live in memory only; the oldest entries are evicted once the budget is exceeded."
-    },
-    "webui_session_ttl_seconds": {
-      "description": "How long WebUI assets are kept (seconds)",
-      "hint": "Idle assets are released automatically after this period."
-    },
-    "animation_auto_compress": {
-      "description": "Automatically reduce animation file size",
-      "hint": "When enabled, resize first and reduce GIF colors only as a last resort. Never drops frames for file size. When disabled, oversized output is rejected, not degraded. Safety limits and explicit Shrink commands still apply."
-    },
-    "animation_target_mb": {
-      "description": "Preferred animation size (MB)",
-      "hint": "Default 3MB, used only with automatic compression. Best effort within quality and time limits, and never higher than max_output_mb. Results above this soft target may still be returned below the hard limit."
-    },
-    "animation_min_scale": {
-      "description": "Minimum size retained during compression",
-      "hint": "0.2–1.0; default 0.45. Relative to dimensions AFTER requested scaling and safety limits, not file size. Set to 1 to forbid additional resizing."
-    },
-    "animation_min_colors": {
-      "description": "Minimum GIF colors during compression",
-      "hint": "8–256; default 128. Try resizing with all colors first. Set 256 to forbid automatic color reduction; gif_max_colors takes precedence if lower. Not used for APNG/WebP."
-    },
-    "video_gif_dither": {
-      "description": "Video GIF gradient rendering",
-      "hint": "bayer balances quality and size; sierra2_4a produces finer gradients but larger files; none may show bands. Only affects FFmpeg video-to-GIF. GIF is limited to 256 colors.",
-      "labels": [
-        "Balanced ordered dithering",
-        "Fine gradients (larger)",
-        "Floyd–Steinberg",
-        "Atkinson",
-        "No dithering (banding risk)"
-      ]
+    "network": {
+      "description": "Network downloads",
+      "hint": "Access to private network sources",
+      "allow_private_network": {
+        "description": "Private downloads",
+        "hint": "Leave off unless every user is trusted. User links could reach services inside your network."
+      }
     }
   },
   "pages": {

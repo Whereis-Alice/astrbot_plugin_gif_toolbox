@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .config_layout import FIELD_PATHS
 from .ffmpeg_ops import DITHER_CHOICES, VIDEO_CONTAINERS
 from .media_ops import MediaOptions
 
@@ -26,13 +27,21 @@ DEFAULT_RENDER_CONCURRENCY = 1
 
 
 def config_value(config: Mapping[str, Any] | Any, key: str, default: Any) -> Any:
-    """Read a key from an AstrBot config object or a plain mapping."""
+    """Read grouped settings, with flat compatibility for scripts and old data."""
 
     if config is None:
         return default
     getter = getattr(config, "get", None)
     if callable(getter):
         try:
+            current = config
+            for group in FIELD_PATHS.get(key, ()):
+                current = current.get(group, None)
+                if not isinstance(current, Mapping):
+                    break
+            else:
+                if current is not config and current.get(key) is not None:
+                    return current[key]
             value = getter(key, default)
         except TypeError:  # pragma: no cover - exotic mapping implementations
             value = default

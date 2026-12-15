@@ -26,6 +26,7 @@ import astrbot.api.message_components as Comp
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
+from astrbot.core.utils.astrbot_path import get_astrbot_config_path, get_astrbot_plugin_path
 from PIL import Image as PILImage
 
 from . import catalog, char_art, ffmpeg_ops, fonts, media_effects, render_gate
@@ -36,6 +37,7 @@ from .cards import (
     resolve_theme,
     theme_keys,
 )
+from .config_layout import migrate_config_file
 from .media_ops import (
     MediaOperationError,
     age_image,
@@ -79,9 +81,24 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.4.3"
+PLUGIN_VERSION = "v3.5.0"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
+
+
+# StarManager imports main before applying _conf_schema.json. Only migrate the
+# installed plugin's own file, never a checkout imported by scripts or tests.
+def _prepare_installed_config() -> None:
+    folder = Path(__file__).parent
+    if (Path(get_astrbot_plugin_path()) / folder.name).resolve() != folder.resolve():
+        return
+    path = Path(get_astrbot_config_path()) / f"{folder.name}_config.json"
+    backup = migrate_config_file(path)
+    if backup:
+        logger.info("[%s] 已保留原配置并完成分组，备份文件 %s", PLUGIN_ID, backup.name)
+
+
+_prepare_installed_config()
 
 #: How long a failing 配字 font spec is remembered before the download is retried. A
 #: dead link otherwise costs every single command the full download timeout.

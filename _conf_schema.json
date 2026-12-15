@@ -1,346 +1,532 @@
 {
-  "max_input_mb": {
-    "description": "单张输入素材的体积上限（MB）",
-    "type": "float",
-    "hint": "超过这个体积的图片/动图会被直接拒绝，避免拖垮 Bot。",
-    "default": 30
+  "general": {
+    "type": "object",
+    "description": "常用设置",
+    "hint": "头像取图、播放速度和合成间隔",
+    "collapsed": false,
+    "items": {
+      "enable_at_avatar": {
+        "type": "bool",
+        "description": "允许用 @ 对象的头像",
+        "hint": "消息里没附图时，尝试用被 @ 的人的头像。需要平台支持。",
+        "default": true
+      },
+      "default_speed_factor": {
+        "type": "float",
+        "description": "默认调速倍数",
+        "hint": "不写倍率时使用。填 2 时，「加速」快一倍，「减速」用两倍时间播完。",
+        "default": 2,
+        "min": 0.1,
+        "max": 20
+      },
+      "default_frame_duration_ms": {
+        "type": "int",
+        "description": "合成时每帧停留时间（毫秒）",
+        "hint": "数值越小，播放越快。100 毫秒相当于每秒 10 帧。",
+        "default": 100,
+        "integer": true,
+        "min": 20,
+        "max": 60000
+      },
+      "more": {
+        "type": "object",
+        "description": "更多指令默认值",
+        "hint": "单图转动图、精灵图和做旧",
+        "collapsed": true,
+        "items": {
+          "default_gif_frames": {
+            "type": "int",
+            "description": "单图转动图的帧数",
+            "hint": "用一张静态图制作动图时，默认生成多少帧。",
+            "default": 3,
+            "integer": true,
+            "min": 2,
+            "max": 12
+          },
+          "default_grid_rows": {
+            "type": "int",
+            "description": "精灵图行数",
+            "hint": "整张图从上到下有几行。只用于「精灵图」指令。",
+            "default": 6,
+            "integer": true,
+            "min": 1,
+            "max": 20
+          },
+          "default_grid_columns": {
+            "type": "int",
+            "description": "精灵图列数",
+            "hint": "每行从左到右有几格。「切图」仍默认切成九宫格。",
+            "default": 6,
+            "integer": true,
+            "min": 1,
+            "max": 20
+          },
+          "age_default_times": {
+            "type": "int",
+            "description": "做旧次数",
+            "hint": "次数越多，图片越模糊，反复转发的效果越明显。",
+            "default": 10,
+            "integer": true,
+            "min": 1,
+            "max": 50
+          }
+        }
+      }
+    }
   },
-  "max_output_mb": {
-    "description": "输出结果的体积上限（MB）",
-    "type": "float",
-    "hint": "输出动图的硬上限，不是期望体积。自动压缩关闭时超限会提示，不会偷偷降质；开启时在质量下限内重试。视频文件沿用各自的导出预算。",
-    "default": 10
+  "compression": {
+    "type": "object",
+    "description": "画质与压缩",
+    "hint": "动图格式、文件大小和 GIF 色彩",
+    "collapsed": true,
+    "items": {
+      "animation_output_format": {
+        "type": "string",
+        "description": "默认动图格式",
+        "hint": "用于视频转动图、精灵图等。已有动图通常沿用原格式。",
+        "default": "gif",
+        "options": [
+          "gif",
+          "apng",
+          "webp"
+        ],
+        "labels": [
+          "GIF（兼容性好）",
+          "APNG（全彩透明）",
+          "WebP（通常更小）"
+        ]
+      },
+      "animation_auto_compress": {
+        "type": "bool",
+        "description": "自动压缩动图",
+        "hint": "超过目标时先缩尺寸，再减少 GIF 颜色。关闭后仍受输出上限限制，可手动用「动图瘦身」。",
+        "default": true
+      },
+      "animation_target_mb": {
+        "type": "float",
+        "description": "目标大小（MB）",
+        "hint": "尽量压到这个大小。达到画质下限时，仍可能发出比目标大的文件。",
+        "default": 3.0,
+        "min": 0.1,
+        "max": 60,
+        "condition": {
+          "animation_auto_compress": true
+        }
+      },
+      "animation_min_scale": {
+        "type": "float",
+        "description": "压缩时最小宽高比例",
+        "hint": "填 0.45 允许宽高各缩到压缩前的 45%。填 1 保留尺寸。",
+        "default": 0.45,
+        "min": 0.2,
+        "max": 1,
+        "condition": {
+          "animation_auto_compress": true
+        }
+      },
+      "animation_min_colors": {
+        "type": "int",
+        "description": "压缩时最低 GIF 色数",
+        "hint": "不希望自动减色时，这一项和「GIF 颜色上限」都填 256。",
+        "default": 128,
+        "integer": true,
+        "min": 8,
+        "max": 256,
+        "condition": {
+          "animation_auto_compress": true
+        }
+      },
+      "max_output_mb": {
+        "type": "float",
+        "description": "动图输出上限（MB）",
+        "hint": "超过上限就会提示失败。建议不低于目标大小，同时别超过聊天平台的发送限制。",
+        "default": 10,
+        "min": 1,
+        "max": 60
+      },
+      "gif_max_colors": {
+        "type": "int",
+        "description": "GIF 颜色上限",
+        "hint": "一般保留 256。调低可能减小文件，也更容易让渐变出现色带。",
+        "default": 256,
+        "integer": true,
+        "min": 8,
+        "max": 256
+      },
+      "speed_allow_frame_drop": {
+        "type": "bool",
+        "description": "高倍加速时允许跳帧",
+        "hint": "当每帧已经短到无法再缩短时，跳过部分帧来达到指定速度。",
+        "default": true
+      },
+      "palette_default_dither": {
+        "type": "string",
+        "description": "「调色板」颜色过渡方式",
+        "hint": "只影响「调色板」指令。视频转 GIF 请在「视频」里设置。",
+        "default": "bayer",
+        "options": [
+          "bayer",
+          "sierra2_4a",
+          "floyd_steinberg",
+          "atkinson",
+          "none"
+        ],
+        "labels": [
+          "均衡网点（推荐）",
+          "细腻渐变",
+          "经典扩散",
+          "复古颗粒",
+          "无抖动"
+        ]
+      }
+    }
   },
-  "animation_auto_compress": {
-    "description": "动图输出：自动控制文件大小",
-    "type": "bool",
-    "hint": "开启：超过目标体积时，先缩小画面，最后才减少颜色，不额外丢帧。关闭：不再为体积降低质量；尺寸、帧数、内存安全限制仍生效，超过输出硬上限会提示失败。手动「动图瘦身」不受此开关影响。",
-    "default": true
+  "video": {
+    "type": "object",
+    "description": "视频",
+    "hint": "视频转动图、剪辑和导出",
+    "collapsed": true,
+    "items": {
+      "video_default_fps": {
+        "type": "int",
+        "description": "转动图帧率（帧/秒）",
+        "hint": "帧率越高，动作越流畅，文件通常越大。日常聊天可用 12。",
+        "default": 12,
+        "integer": true,
+        "min": 1,
+        "max": 60
+      },
+      "video_default_scale": {
+        "type": "float",
+        "description": "默认宽高比例",
+        "hint": "转动图和剪辑共用。填 0.6 时，1280 × 720 会缩到 768 × 432。",
+        "default": 0.6,
+        "min": 0.1,
+        "max": 1
+      },
+      "video_gif_dither": {
+        "type": "string",
+        "description": "转 GIF 颜色过渡方式",
+        "hint": "开启 FFmpeg 时生效。「细腻渐变」通常更大，「无抖动」可能出现色带。",
+        "default": "bayer",
+        "options": [
+          "bayer",
+          "sierra2_4a",
+          "floyd_steinberg",
+          "atkinson",
+          "none"
+        ],
+        "labels": [
+          "均衡网点（推荐）",
+          "细腻渐变",
+          "经典扩散",
+          "复古颗粒",
+          "无抖动"
+        ]
+      },
+      "video_max_duration_seconds": {
+        "type": "float",
+        "description": "转动图最长时长（秒）",
+        "hint": "每次最多取多长的视频片段。片段太长时可先缩短，再提高帧率。",
+        "default": 8,
+        "min": 1,
+        "max": 60
+      },
+      "video_clip_format": {
+        "type": "string",
+        "description": "默认视频格式",
+        "hint": "用于视频剪辑和动图转视频。聊天分享推荐 MP4。",
+        "default": "mp4",
+        "options": [
+          "mp4",
+          "webm"
+        ],
+        "labels": [
+          "MP4 / H.264",
+          "WebM / VP9"
+        ]
+      },
+      "video_clip_max_seconds": {
+        "type": "float",
+        "description": "视频剪辑最长时长（秒）",
+        "hint": "限制一次剪辑导出的视频长度。转动图有单独的时长设置。",
+        "default": 15,
+        "min": 1,
+        "max": 120
+      }
+    }
   },
-  "animation_target_mb": {
-    "description": "动图输出：期望体积（MB）",
-    "type": "float",
-    "hint": "仅在自动压缩开启时生效，默认争取压到 3MB。不是保证值：达到质量下限或时间不足就停止；只要未超过 max_output_mb 仍可返回。有效目标不会大于输出硬上限。",
-    "default": 3.0
+  "text": {
+    "type": "object",
+    "description": "文字与字体",
+    "hint": "配字、水印和字符画",
+    "collapsed": true,
+    "items": {
+      "text_font_path": {
+        "type": "string",
+        "description": "配字和水印字体",
+        "hint": "可填服务器上的字体路径、字体名或字体文件直链。留空时先尝试字符画字体，再自动选取。",
+        "default": ""
+      },
+      "char_art_font_path": {
+        "type": "string",
+        "description": "字符画字体",
+        "hint": "可填写服务器上的等宽字体文件路径。留空时自动选择。",
+        "default": ""
+      },
+      "char_art_default_width": {
+        "type": "int",
+        "description": "字符画每行字数",
+        "hint": "每行字符越多，细节越丰富，处理也越慢。",
+        "default": 80,
+        "integer": true,
+        "min": 20,
+        "max": 200
+      }
+    }
   },
-  "animation_min_scale": {
-    "description": "自动压缩：最小尺寸保留比例",
-    "type": "float",
-    "hint": "0.2~1.0，默认 0.45。相对按指令缩放和安全限制处理后的宽高；0.45 表示两边最多再缩到 45%，不是文件体积。填 1 表示不允许为压缩再缩尺寸。",
-    "default": 0.45
+  "appearance": {
+    "type": "object",
+    "description": "界面与速查卡",
+    "hint": "网页工作台和聊天速查卡的外观",
+    "collapsed": true,
+    "items": {
+      "webui_enabled": {
+        "type": "bool",
+        "description": "启用网页工作台",
+        "hint": "关闭后无法在管理面板里处理素材，聊天指令仍可用。",
+        "default": true
+      },
+      "webui_theme": {
+        "type": "string",
+        "description": "工作台默认主题",
+        "hint": "已保存的主题优先。可在工作台里随时切换。",
+        "default": "midnight",
+        "condition": {
+          "webui_enabled": true
+        },
+        "options": [
+          "midnight",
+          "aurora",
+          "sakura",
+          "blueprint",
+          "paper",
+          "sunset"
+        ],
+        "labels": [
+          "午夜霓虹",
+          "极光",
+          "樱绯",
+          "蓝图",
+          "素笺",
+          "落日"
+        ]
+      },
+      "card_theme": {
+        "type": "string",
+        "description": "速查卡默认主题",
+        "hint": "发送「工具箱」时使用。想临时换主题可发「工具箱 主题 极光」。",
+        "default": "midnight",
+        "options": [
+          "midnight",
+          "aurora",
+          "sakura",
+          "blueprint",
+          "paper",
+          "sunset"
+        ],
+        "labels": [
+          "午夜霓虹",
+          "极光",
+          "樱绯",
+          "蓝图",
+          "素笺",
+          "落日"
+        ]
+      },
+      "card_renderer": {
+        "type": "string",
+        "description": "速查卡发送方式",
+        "hint": "自动模式依次尝试内置图片、网页渲染、本地绘图，最后发送文字。",
+        "default": "auto",
+        "options": [
+          "auto",
+          "asset",
+          "html",
+          "raster",
+          "text"
+        ],
+        "labels": [
+          "自动（推荐）",
+          "内置图片",
+          "网页渲染",
+          "本地绘图",
+          "纯文字"
+        ]
+      }
+    }
   },
-  "animation_min_colors": {
-    "description": "自动压缩：最低保留颜色数",
-    "type": "int",
-    "hint": "8~256，默认 128。先尝试只缩尺寸，仍太大才减少 GIF 颜色。填 256 可禁止自动降色；gif_max_colors 本身较低时以它为准。APNG/WebP 不使用此项。",
-    "default": 128
+  "performance": {
+    "type": "object",
+    "description": "性能与缓存",
+    "hint": "文件限制、同时处理的任务数和素材保留时间",
+    "collapsed": true,
+    "items": {
+      "max_input_mb": {
+        "type": "float",
+        "description": "单个素材大小上限（MB）",
+        "hint": "过大的素材会被拒绝。压缩文件很小的动图，展开后也可能占用大量内存。",
+        "default": 30,
+        "min": 1,
+        "max": 200
+      },
+      "timeout_seconds": {
+        "type": "int",
+        "description": "处理超时（秒）",
+        "hint": "普通任务超过这个时间就会提示超时。FFmpeg 另有运行时间限制。",
+        "default": 60,
+        "integer": true,
+        "min": 10,
+        "max": 600
+      },
+      "images": {
+        "type": "object",
+        "description": "图片与动图",
+        "hint": "尺寸、帧数、内存和多图限制",
+        "collapsed": true,
+        "items": {
+          "max_side": {
+            "type": "int",
+            "description": "最长边（像素）",
+            "hint": "大图会按比例缩小。调低可以减少内存使用，也会损失细节。",
+            "default": 1280,
+            "integer": true,
+            "min": 64,
+            "max": 4096
+          },
+          "max_frames": {
+            "type": "int",
+            "description": "动图帧数上限",
+            "hint": "帧数越多越占内存。视频转动图超限时会降低帧率，保留所选片段的时长。",
+            "default": 160,
+            "integer": true,
+            "min": 2,
+            "max": 600
+          },
+          "max_pixel_budget_mpx": {
+            "type": "float",
+            "description": "单次处理总像素上限（百万）",
+            "hint": "按宽 × 高 × 帧数计算。若服务器内存紧张，可先把 32 调到 16，画面可能变小或帧数减少。",
+            "default": 32,
+            "min": 4,
+            "max": 512
+          },
+          "render_max_concurrency": {
+            "type": "int",
+            "description": "同时处理的图片任务数",
+            "hint": "多出的任务会排队。内存紧张时保持 1，FFmpeg 任务单独设置。",
+            "default": 1,
+            "integer": true,
+            "min": 1,
+            "max": 8
+          },
+          "max_multi_images": {
+            "type": "int",
+            "description": "一次接收的图片数上限",
+            "hint": "限制「多图合成」和「拼图」一次可用的图片数量。",
+            "default": 20,
+            "integer": true,
+            "min": 2,
+            "max": 60
+          },
+          "max_forward_parts": {
+            "type": "int",
+            "description": "合并转发的图片数上限",
+            "hint": "限制「动图分解」「切图」等指令一次发出的图片数量。",
+            "default": 40,
+            "integer": true,
+            "min": 1,
+            "max": 200
+          }
+        }
+      },
+      "ffmpeg": {
+        "type": "object",
+        "description": "视频引擎（FFmpeg）",
+        "hint": "视频剪辑、调色板和转码任务",
+        "collapsed": true,
+        "items": {
+          "ffmpeg_enabled": {
+            "type": "bool",
+            "description": "启用 FFmpeg 处理",
+            "hint": "建议开启。关闭后视频剪辑等功能不可用，视频转动图仍可能通过解码器调用 FFmpeg。",
+            "default": true
+          },
+          "ffmpeg_max_concurrency": {
+            "type": "int",
+            "description": "同时运行的 FFmpeg 任务数",
+            "hint": "任务越多，处理器和内存负担越重。小服务器建议填 1。",
+            "default": 2,
+            "integer": true,
+            "min": 1,
+            "max": 8,
+            "condition": {
+              "ffmpeg_enabled": true
+            }
+          },
+          "ffmpeg_timeout_seconds": {
+            "type": "int",
+            "description": "FFmpeg 超时（秒）",
+            "hint": "单次运行超过这个时间会被终止。经常处理长片段时可适当调高。",
+            "default": 120,
+            "integer": true,
+            "min": 15,
+            "max": 900,
+            "condition": {
+              "ffmpeg_enabled": true
+            }
+          }
+        }
+      },
+      "cache": {
+        "type": "object",
+        "description": "工作台素材缓存",
+        "hint": "缓存容量和清理时间",
+        "collapsed": true,
+        "items": {
+          "webui_session_mb": {
+            "type": "float",
+            "description": "素材缓存上限（MB）",
+            "hint": "素材暂存在内存里，空间不足会清理旧素材。重要成品请及时下载。",
+            "default": 192,
+            "min": 16,
+            "max": 2048
+          },
+          "webui_session_ttl_seconds": {
+            "type": "int",
+            "description": "素材保留时间（秒）",
+            "hint": "从上传或生成时开始计时，3600 秒是 1 小时。重启后缓存会清空。",
+            "default": 3600,
+            "integer": true,
+            "min": 60,
+            "max": 86400
+          }
+        }
+      }
+    }
   },
-  "timeout_seconds": {
-    "description": "单次处理超时（秒）",
-    "type": "int",
-    "hint": "超时后会回复提示并放弃本次任务，防止长时间占用。",
-    "default": 60
-  },
-  "max_side": {
-    "description": "画面最长边上限（像素）",
-    "type": "int",
-    "hint": "输入会先等比缩放到这个尺寸内再处理。",
-    "default": 1280
-  },
-  "max_frames": {
-    "description": "动图帧数上限",
-    "type": "int",
-    "hint": "动图处理的帧数上限。视频转动图超限会降低采样帧率，保留所选片段时长，不再提前截断。数值越大越吃资源。",
-    "default": 160
-  },
-  "gif_max_colors": {
-    "description": "GIF 调色板颜色数",
-    "type": "int",
-    "hint": "8~256，越小体积越省、色带越明显。",
-    "default": 256
-  },
-  "max_pixel_budget_mpx": {
-    "description": "单次处理像素总预算（百万像素·帧）",
-    "type": "float",
-    "hint": "长边 × 短边 × 帧数 ÷ 100 万。这是真正决定内存峰值的闸门：超预算会先自动抽帧、再自动降边长。32 ≈ 640×640×80，峰值约 200MB；内存 ≤2GB 的机器建议 12~16。",
-    "default": 32
-  },
-  "render_max_concurrency": {
-    "description": "进程内渲染并发上限",
-    "type": "int",
-    "hint": "Pillow 路径同时最多跑几个任务，多出来的排队。1 最省内存（推荐 2 核 / 2GB 机器），核心多、内存大再往上调。ffmpeg 另有独立并发设置。",
-    "default": 1
-  },
-  "max_forward_parts": {
-    "description": "合并转发最多携带的图片数",
-    "type": "int",
-    "hint": "用于「动图分解」「切图」等一次产出多张图的指令。",
-    "default": 40
-  },
-  "max_multi_images": {
-    "description": "多图指令最多接收的图片数",
-    "type": "int",
-    "hint": "用于「多图合成」「拼图」。",
-    "default": 20
-  },
-  "default_speed_factor": {
-    "description": "「加速 / 减速」默认倍率",
-    "type": "float",
-    "hint": "不带参数时使用的倍率。",
-    "default": 2
-  },
-  "default_grid_rows": {
-    "description": "「切图」默认行数",
-    "type": "int",
-    "default": 6
-  },
-  "default_grid_columns": {
-    "description": "「切图」默认列数",
-    "type": "int",
-    "default": 6
-  },
-  "default_frame_duration_ms": {
-    "description": "合成动图的默认单帧时长（毫秒）",
-    "type": "int",
-    "hint": "100ms ≈ 10FPS。",
-    "default": 100
-  },
-  "default_gif_frames": {
-    "description": "「转动图」单图生成的默认帧数",
-    "type": "int",
-    "default": 3
-  },
-  "video_max_duration_seconds": {
-    "description": "「视频转动图」最长截取时长（秒）",
-    "type": "float",
-    "hint": "越长越容易超出体积上限。",
-    "default": 8
-  },
-  "video_default_fps": {
-    "description": "「视频转动图」默认帧率",
-    "type": "int",
-    "default": 12
-  },
-  "video_default_scale": {
-    "description": "「视频转动图」默认缩放比例",
-    "type": "float",
-    "hint": "0.1~1.0，实际应用于原视频宽高。例如 1280×720 × 0.6 = 768×432；之后仍受长边上限与自动压缩约束。",
-    "default": 0.6
-  },
-  "video_gif_dither": {
-    "description": "视频转 GIF：颜色过渡方式",
-    "type": "string",
-    "hint": "bayer：网点抖动，画质和体积较均衡（推荐）；sierra2_4a：渐变更细腻，但通常更大；none：无抖动，容易色带。仅用于启用 FFmpeg 时的视频转 GIF。GIF 最多 256 色，不能保证与原视频完全无色差。",
-    "default": "bayer",
-    "options": [
-      "bayer",
-      "sierra2_4a",
-      "floyd_steinberg",
-      "atkinson",
-      "none"
-    ],
-    "labels": [
-      "均衡网点（推荐）",
-      "细腻渐变（更大）",
-      "经典扩散",
-      "复古颗粒",
-      "无抖动（可能色带）"
-    ]
-  },
-  "animation_output_format": {
-    "description": "动图默认输出容器",
-    "type": "string",
-    "hint": "静态图输入合成动图时使用；已有动图会沿用原容器。",
-    "default": "gif",
-    "options": [
-      "gif",
-      "apng",
-      "webp"
-    ],
-    "labels": [
-      "GIF（兼容性最好）",
-      "APNG（真彩 + 透明）",
-      "WebP（体积最小）"
-    ]
-  },
-  "speed_allow_frame_drop": {
-    "description": "极端加速时允许丢帧",
-    "type": "bool",
-    "hint": "关闭后高倍加速可能因单帧时长下限而失真。",
-    "default": true
-  },
-  "enable_at_avatar": {
-    "description": "允许 @某人 时取其头像作为素材",
-    "type": "bool",
-    "hint": "没有附带图片且 @ 了某人时，自动拉取该用户头像。",
-    "default": true
-  },
-  "age_default_times": {
-    "description": "「做旧」默认包浆次数",
-    "type": "int",
-    "hint": "次数越多越糊、越有年代感。",
-    "default": 10
-  },
-  "char_art_default_width": {
-    "description": "「字符画」默认列数",
-    "type": "int",
-    "hint": "20~200，越大越精细也越慢。",
-    "default": 80
-  },
-  "char_art_font_path": {
-    "description": "字符画 / 卡片使用的等宽字体路径",
-    "type": "string",
-    "hint": "留空则自动挑选系统里的等宽 CJK 字体。",
-    "default": ""
-  },
-  "text_font_path": {
-    "description": "「配字 / 水印」默认字体",
-    "type": "string",
-    "hint": "可填字体文件路径、系统字体名（如 msyh.ttc / Microsoft YaHei），或字体直链 http(s)://…（下载后缓存复用）。留空则自动挑选带中文的字体；WebUI 里也能逐次单独指定。",
-    "default": ""
-  },
-  "card_theme": {
-    "description": "速查卡默认主题",
-    "type": "string",
-    "default": "midnight",
-    "options": [
-      "midnight",
-      "aurora",
-      "sakura",
-      "blueprint",
-      "paper",
-      "sunset"
-    ],
-    "labels": [
-      "午夜霓虹 Midnight",
-      "极光 Aurora",
-      "樱绯 Sakura",
-      "蓝图 Blueprint",
-      "素笺 Paper",
-      "落日 Sunset"
-    ]
-  },
-  "card_renderer": {
-    "description": "速查卡渲染方式",
-    "type": "string",
-    "hint": "auto=预渲染图→浏览器→本地绘制→纯文本 依次兜底；text 表示只发文字。",
-    "default": "auto",
-    "options": [
-      "auto",
-      "asset",
-      "html",
-      "raster",
-      "text"
-    ],
-    "labels": [
-      "auto 自动兜底（推荐）",
-      "asset 只用随包预渲染图",
-      "html 用无头浏览器渲染",
-      "raster 用 Pillow 本地绘制",
-      "text 只发纯文本"
-    ]
-  },
-  "allow_private_network": {
-    "description": "允许下载内网 / 本机地址的素材",
-    "type": "bool",
-    "hint": "默认关闭以防 SSRF，只有在受信内网自建图床时才建议开启。",
-    "default": false
-  },
-  "webui_enabled": {
-    "description": "启用 Dashboard 工具箱 WebUI",
-    "type": "bool",
-    "hint": "关闭后不再注册任何 Web 路由，聊天指令不受影响。",
-    "default": true
-  },
-  "webui_theme": {
-    "description": "WebUI 默认主题",
-    "type": "string",
-    "default": "midnight",
-    "options": [
-      "midnight",
-      "aurora",
-      "sakura",
-      "blueprint",
-      "paper",
-      "sunset"
-    ],
-    "labels": [
-      "午夜霓虹 Midnight",
-      "极光 Aurora",
-      "樱绯 Sakura",
-      "蓝图 Blueprint",
-      "素笺 Paper",
-      "落日 Sunset"
-    ]
-  },
-  "webui_session_mb": {
-    "description": "WebUI 素材库内存上限（MB）",
-    "type": "float",
-    "hint": "素材只存在内存里，超出上限时自动淘汰最旧的素材。",
-    "default": 192
-  },
-  "webui_session_ttl_seconds": {
-    "description": "WebUI 素材保留时长（秒）",
-    "type": "int",
-    "hint": "超时未使用的素材会被自动清理。",
-    "default": 3600
-  },
-  "ffmpeg_enabled": {
-    "description": "启用 ffmpeg 加速",
-    "type": "bool",
-    "hint": "用 imageio 自带的 ffmpeg 走子进程处理，峰值内存不算在 Bot 进程上；关闭后相关指令回落 Pillow 实现。",
-    "default": true
-  },
-  "ffmpeg_max_concurrency": {
-    "description": "ffmpeg 同时运行上限",
-    "type": "int",
-    "hint": "每个子进程内存很省但吃满 CPU，机器核心少就调小。",
-    "default": 2
-  },
-  "ffmpeg_timeout_seconds": {
-    "description": "单次 ffmpeg 超时（秒）",
-    "type": "int",
-    "hint": "超时会强制结束子进程并回报错误，长视频可适当放宽。",
-    "default": 120
-  },
-  "palette_default_dither": {
-    "description": "调色板默认抖动",
-    "type": "string",
-    "hint": "有序网点最快且体积最小，细腻扩散画质最好但慢很多。",
-    "default": "bayer",
-    "options": [
-      "bayer",
-      "sierra2_4a",
-      "floyd_steinberg",
-      "atkinson",
-      "none"
-    ],
-    "labels": [
-      "有序网点（快 · 体积小）",
-      "细腻扩散（慢 · 画质最好）",
-      "经典扩散（均衡）",
-      "复古颗粒（噪点风）",
-      "硬边不抖（硬色块）"
-    ]
-  },
-  "video_clip_max_seconds": {
-    "description": "视频剪辑最长时长（秒）",
-    "type": "float",
-    "hint": "防止一条指令把整部片子转完，超出的部分会被截断。",
-    "default": 15
-  },
-  "video_clip_format": {
-    "description": "视频剪辑输出容器",
-    "type": "string",
-    "hint": "MP4 兼容性最好，WebM 同画质更小但编码更慢。",
-    "default": "mp4",
-    "options": [
-      "mp4",
-      "webm"
-    ],
-    "labels": [
-      "MP4 / H.264",
-      "WebM / VP9"
-    ]
+  "network": {
+    "type": "object",
+    "description": "网络下载",
+    "hint": "控制内网素材的访问权限",
+    "collapsed": true,
+    "items": {
+      "allow_private_network": {
+        "type": "bool",
+        "description": "允许内网下载",
+        "hint": "建议关闭。开启后，用户提供的链接可能访问本机或内网服务。",
+        "default": false
+      }
+    }
   }
 }

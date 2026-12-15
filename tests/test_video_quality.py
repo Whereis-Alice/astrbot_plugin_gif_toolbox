@@ -95,11 +95,16 @@ class CompressionPolicyTests(unittest.TestCase):
     def test_settings_and_schema_defaults(self):
         schema = json.loads((Path(__file__).parents[1] / "_conf_schema.json").read_text("utf-8"))
         settings = resolve_settings({}, ("midnight",))
-        explicit = resolve_settings(
-            {key: value["default"] for key, value in schema.items() if "default" in value},
-            ("midnight",),
-        )
-        self.assertEqual(settings.media_options(), explicit.media_options())
+        def defaults(items):
+            return {
+                key: defaults(spec["items"]) if spec["type"] == "object" else spec["default"]
+                for key, spec in items.items()
+            }
+
+        grouped = defaults(schema)
+        self.assertTrue(grouped["compression"]["animation_auto_compress"])
+        self.assertEqual(grouped["video"]["video_gif_dither"], "bayer")
+        self.assertEqual(settings, resolve_settings(grouped, ("midnight",)))
         self.assertTrue(settings.animation_auto_compress)
         self.assertEqual(settings.animation_target_bytes, 3 * 1024 * 1024)
         self.assertEqual(settings.video_gif_dither, "bayer")
@@ -134,7 +139,8 @@ class CompressionPolicyTests(unittest.TestCase):
                 "config"
             ]
             for key in keys:
-                self.assertTrue(entries[key]["hint"])
+                group = "video" if key == "video_gif_dither" else "compression"
+                self.assertTrue(entries[group][key]["hint"])
 
     def test_time_validation(self):
         self.assertEqual(clip_window(3, 1, None, 1), (1, 1))

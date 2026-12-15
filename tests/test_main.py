@@ -1,7 +1,7 @@
 """main.py 契约测试：静态分析指令注册表 + 纯函数行为。
 
 不实例化 GifToolboxPlugin（需要活的 astrbot Context），改用 ast 静态分析源码，
-校验 52 条指令的装饰器写法、别名、优先级、handler 形态，以及模块级常量契约。
+校验聊天指令的装饰器写法、别名、优先级、handler 形态，以及模块级常量契约。
 """
 
 from __future__ import annotations
@@ -331,7 +331,6 @@ class ModuleContractTests(unittest.TestCase):
         self.assertEqual(plugin_main.REPO_URL, REPO_URL)
 
     def test_version_matches_metadata(self):
-        self.assertEqual(plugin_main.PLUGIN_VERSION, "v3.4.3")
         metadata = (PLUGIN_DIR / "metadata.yaml").read_text(encoding="utf-8")
         match = re.search(r"^version:\s*(\S+)\s*$", metadata, re.MULTILINE)
         self.assertIsNotNone(match)
