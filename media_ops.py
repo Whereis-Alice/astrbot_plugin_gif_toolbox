@@ -20,8 +20,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageError
+from PIL import (
+    Image,
+    ImageChops,
+    ImageEnhance,
+    ImageFilter,
+    ImageOps,
+    ImageStat,
+    UnidentifiedImageError,
+)
 from PIL.Image import DecompressionBombError, DecompressionBombWarning
+
+from .gif_timing import retime_gif
 
 try:
     import imageio.v2 as imageio
@@ -31,6 +41,10 @@ except ImportError:  # pragma: no cover - exercised when optional video support 
 
 class MediaOperationError(ValueError):
     """A user-facing media processing error."""
+
+
+class RenderTimeout(MediaOperationError):
+    """The cooperative deadline expired, possibly during a size retry."""
 
 
 @dataclass(frozen=True)
@@ -78,9 +92,8 @@ class Deadline:
 
     def check(self) -> None:
         if self.expired():
-            raise MediaOperationError(
-                f"{self.label}超出时间预算，已中止（换更小的图 / 更少的帧，"
-                "或调大 timeout_seconds）"
+            raise RenderTimeout(
+                f"{self.label}超时。请稍后重试，或在「性能与缓存」中调高「处理超时」"
             )
 
 
@@ -237,7 +250,9 @@ def _animation_frames(
     try:
         total = max(1, int(getattr(image, "n_frames", 1)))
         animated = bool(getattr(image, "is_animated", False) and total > 1)
-        selected_indices = _sample_indices(total, options.max_frames) if indices is None else list(indices)
+        selected_indices = (
+            _sample_indices(total, options.max_frames) if indices is None else list(indices)
+        )
         if not selected_indices:
             raise MediaOperationError("图片中没有可用帧")
         if any(index < 0 or index >= total for index in selected_indices):
@@ -386,6 +401,68 @@ class _PreparedFrameTail:
         return prepared
 
 
+def _gif_palette_frames(
+    frames: list[Image.Image], scale: float, colors: int, reserve_alpha: bool
+) -> Iterator[Image.Image]:
+    """Reuse indexed frames on the return leg of a boomerang.
+
+    Only identical source objects are reusable. Distinct images with matching
+    pixels still go through the usual duplicate-frame marker logic.
+    """
+    half = len(frames) // 2
+    mirror = (
+        half >= 2
+        and len(frames) % 2 == 0
+        and all(frames[i] is frames[-i] for i in range(1, half))
+        and len({id(frame) for frame in frames[: half + 1]}) == half + 1
+    )
+    forward = frames[: half + 1] if mirror else frames
+    returning = []
+    for index, frame in enumerate(_iter_prepared_frames(forward, scale)):
+        # Lanczos creates many intermediate colors. Learn a suitable palette
+        # from a bounded sample, then map the full frame to it. Flat artwork
+        # and transparent frames retain their existing exact/alpha paths.
+        if (
+            scale < 1.0
+            and not reserve_alpha
+            and frame.width * frame.height >= 65536
+            and frame.getcolors(colors) is None
+        ):
+            rgb = frame.convert("RGB")
+            sample = rgb.copy()
+            sample.thumbnail((128, 128), Image.Resampling.NEAREST)
+            # Palette builders favor different color distributions. Choose
+            # from a tiny preview by reconstruction error so gradients and
+            # photographic frames each get a suitable palette quickly.
+            palette = None
+            palette_error = float("inf")
+            for method in (
+                Image.Quantize.MEDIANCUT,
+                Image.Quantize.MAXCOVERAGE,
+                Image.Quantize.FASTOCTREE,
+            ):
+                candidate = sample.quantize(colors=colors, method=method)
+                preview = sample.quantize(palette=candidate, dither=Image.Dither.NONE).convert(
+                    "RGB"
+                )
+                difference = ImageChops.difference(sample, preview)
+                stats = ImageStat.Stat(difference)
+                error = sum(value * value for value in stats.rms)
+                if error < palette_error:
+                    palette = candidate
+                    palette_error = error
+            assert palette is not None
+            indexed = rgb.quantize(palette=palette, dither=Image.Dither.NONE)
+        else:
+            indexed = _palette_frame(frame, colors, reserve_alpha)
+        if mirror and 0 < index < half:
+            returning.append(indexed)
+        yield indexed
+    while returning:
+        check_deadline()
+        yield returning.pop()
+
+
 def _encode_animation_once(
     frames: list[Image.Image],
     durations: list[int],
@@ -407,7 +484,7 @@ def _encode_animation_once(
     try:
         if format_name == "GIF":
             reserve_alpha = _frames_have_alpha(frames)
-            palette_frames = (_palette_frame(frame, colors, reserve_alpha) for frame in prepared)
+            palette_frames = _gif_palette_frames(frames, scale, colors, reserve_alpha)
             first = next(palette_frames)
             save_kwargs: dict[str, Any] = {
                 "save_all": True,
@@ -490,21 +567,40 @@ def encode_animation(
     best_reduced = budget_scale < 1.0
     rung_seconds = 0.0
     target = compression_target(options)
-    for scale, colors in compression_ladder(options, output_format):
+    plans = compression_ladder(options, output_format)
+    next_scale = 1.0
+    for index, (scale, colors) in enumerate(plans):
+        if scale > next_scale and scale > plans[-1][0]:
+            continue
         remaining = remaining_seconds()
-        if best and len(best) <= options.max_output_bytes and remaining is not None and remaining <= max(2.0, rung_seconds + 0.5):
+        if (
+            best
+            and len(best) <= options.max_output_bytes
+            and remaining is not None
+            and remaining <= max(2.0, rung_seconds + 0.5)
+        ):
             break
-        check_deadline()
         started = time.monotonic()
-        result = _encode_animation_once(
-            frames, durations, output_format, colors, loop, scale * budget_scale
-        )
+        try:
+            check_deadline()
+            result = _encode_animation_once(
+                frames, durations, output_format, colors, loop, scale * budget_scale
+            )
+        except RenderTimeout:
+            if best and len(best) <= options.max_output_bytes:
+                return best, best_reduced
+            raise
         rung_seconds = max(rung_seconds, time.monotonic() - started)
         reduced = budget_scale < 1.0 or scale < 1.0 or colors < options.gif_max_colors
         if not best or len(result) < len(best):
             best, best_reduced = result, reduced
         if len(result) <= target:
             return result, reduced
+        if output_format.upper() == "GIF" and len(result) > 2 * target and index + 1 < len(plans):
+            # Estimate by area, trying the next *larger* rung for headroom.
+            # Never skip the minimum size or any of the configured color steps.
+            estimate = scale * math.sqrt(target / len(result))
+            next_scale = min((s for s, _ in plans if s >= estimate), default=scale)
 
     if over_budget == "allow" or len(best) <= options.max_output_bytes:
         return best, best_reduced
@@ -522,20 +618,28 @@ def encode_animation(
 def compression_target(options: MediaOptions) -> int:
     if not options.auto_compress:
         return options.max_output_bytes
-    return min(options.max_output_bytes, options.compression_target_bytes or options.max_output_bytes)
+    return min(
+        options.max_output_bytes, options.compression_target_bytes or options.max_output_bytes
+    )
 
 
-def compression_ladder(options: MediaOptions, output_format: str = "GIF") -> tuple[tuple[float, int], ...]:
+def compression_ladder(
+    options: MediaOptions, output_format: str = "GIF"
+) -> tuple[tuple[float, int], ...]:
     """Prefer keeping colours and timing; never silently drop animation frames."""
     colors = max(8, min(256, options.gif_max_colors))
     if not options.auto_compress:
         return ((1.0, colors),)
     minimum = max(0.2, min(1.0, options.compression_min_scale))
-    scales = list(dict.fromkeys([1.0, *(s for s in (0.85, 0.70, 0.55, 0.45) if s > minimum), minimum]))
+    scales = list(
+        dict.fromkeys([1.0, *(s for s in (0.85, 0.70, 0.55, 0.45) if s > minimum), minimum])
+    )
     plans = [(s, colors) for s in scales]
     if output_format.upper() == "GIF":
         floor = min(colors, max(8, options.compression_min_colors))
-        plans += [(minimum, c) for c in (192, 160, 128, 96, 64, 48, 32, 16, 8) if floor < c < colors]
+        plans += [
+            (minimum, c) for c in (192, 160, 128, 96, 64, 48, 32, 16, 8) if floor < c < colors
+        ]
         if floor < colors:
             plans.append((minimum, floor))
     return tuple(plans)
@@ -553,6 +657,24 @@ def change_gif_speed(
     # Keep the public 0.1-20 command multiplier range usable in both directions.
     if not 0.05 <= factor <= 20:
         raise MediaOperationError("倍速必须在 0.05 到 20 之间")
+    check_deadline()
+    direct = retime_gif(
+        data,
+        factor,
+        max_side=options.max_side,
+        max_frames=options.max_frames,
+        max_colors=options.gif_max_colors,
+        max_pixels=pixel_budget_pixels(options),
+        max_bytes=compression_target(options),
+        allow_frame_drop=allow_frame_drop,
+        check=check_deadline,
+    )
+    if direct is not None:
+        result, source_duration, output_duration = direct
+        actual_factor = source_duration / output_duration
+        if actual_factor + 0.05 < factor:
+            return result, f"✅ GIF 已调速至约 {actual_factor:g} 倍（受 20ms 最小帧间隔限制）"
+        return result, f"✅ GIF 已调整为 {factor:g} 倍速度"
     frames, durations, animated = _animation_frames(data, options)
     if not animated:
         raise MediaOperationError("这不是 GIF/APNG/WebP 动图")
@@ -608,7 +730,11 @@ def reverse_animation(data: bytes, options: MediaOptions) -> tuple[bytes, str]:
         raise MediaOperationError("这不是 GIF/APNG/WebP 动图")
 
     result, reduced = encode_animation(frames[::-1], durations[::-1], options, "GIF")
-    sampling = f"（原始 {total} 帧，均匀采样为 {len(frames)} 帧）" if len(frames) < total else f"（{len(frames)} 帧）"
+    sampling = (
+        f"（原始 {total} 帧，均匀采样为 {len(frames)} 帧）"
+        if len(frames) < total
+        else f"（{len(frames)} 帧）"
+    )
     suffix = "，已为控制体积自动压缩" if reduced else ""
     return result, f"✅ 动图已倒放{sampling}{suffix}"
 
@@ -776,10 +902,7 @@ def trim_animation(
         raise MediaOperationError("截取后至少需要保留 2 帧动图")
 
     output_count = min(kept_count, options.max_frames)
-    selected_indices = [
-        keep_start + index
-        for index in _sample_indices(kept_count, output_count)
-    ]
+    selected_indices = [keep_start + index for index in _sample_indices(kept_count, output_count)]
     frames, durations, _ = _animation_frames(data, options, selected_indices)
     output, reduced = encode_animation(frames, durations, options, "GIF")
     sampling = f"，已从保留范围均匀采样为 {len(frames)} 帧" if len(frames) < kept_count else ""
@@ -846,7 +969,9 @@ def inspect_animation(data: bytes, duration_sample_limit: int = 5_000) -> str:
             lines.append(f"容器版本：{metadata['version']}")
         if durations:
             average_duration = sum(durations) / len(durations)
-            duration_prefix = "帧时长" if len(durations) == total else f"帧时长（抽样 {len(durations)}/{total}）"
+            duration_prefix = (
+                "帧时长" if len(durations) == total else f"帧时长（抽样 {len(durations)}/{total}）"
+            )
             lines.append(
                 f"{duration_prefix}：{min(durations)} 到 {max(durations)} ms，平均 {average_duration:.1f} ms"
             )
@@ -895,7 +1020,9 @@ def _mirror_half(image: Image.Image, keep: str) -> Image.Image:
         result.alpha_composite(half, (0, 0))
         if width > 1:
             mirrored = half.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-            result.alpha_composite(mirrored.crop((width % 2, 0, half_width, height)), (half_width, 0))
+            result.alpha_composite(
+                mirrored.crop((width % 2, 0, half_width, height)), (half_width, 0)
+            )
     elif keep == "right":
         half_width = (width + 1) // 2
         x0 = width - half_width
@@ -910,7 +1037,9 @@ def _mirror_half(image: Image.Image, keep: str) -> Image.Image:
         result.alpha_composite(half, (0, 0))
         if height > 1:
             mirrored = half.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-            result.alpha_composite(mirrored.crop((0, height % 2, width, half_height)), (0, half_height))
+            result.alpha_composite(
+                mirrored.crop((0, height % 2, width, half_height)), (0, half_height)
+            )
     elif keep == "bottom":
         half_height = (height + 1) // 2
         y0 = height - half_height
@@ -1211,7 +1340,9 @@ def video_to_animation(
     from .video_gif import clip_window, conversion_note, convert_video_gif
 
     if output_format.upper() == "GIF" and ffmpeg_ops.available():
-        return convert_video_gif(source, start_seconds, end_seconds, fps, scale, options, max_duration_seconds, dither)
+        return convert_video_gif(
+            source, start_seconds, end_seconds, fps, scale, options, max_duration_seconds, dither
+        )
     if imageio is None:
         raise MediaOperationError("缺少 imageio[ffmpeg]，无法处理视频")
 
@@ -1230,24 +1361,39 @@ def video_to_animation(
         memory_scaled = False
         for index in range(count):
             check_deadline()
-            source_index = min(max(0, math.ceil(duration * source_fps) - 1), round((start + index * span / count) * source_fps))
+            source_index = min(
+                max(0, math.ceil(duration * source_fps) - 1),
+                round((start + index * span / count) * source_fps),
+            )
             frame = Image.fromarray(reader.get_data(source_index))
             ratio = min(scale, options.max_side / max(frame.size))
-            budget_ratio = min(1.0, (pixel_budget_pixels(options) / (frame.width * frame.height * count)) ** 0.5)
+            budget_ratio = min(
+                1.0, (pixel_budget_pixels(options) / (frame.width * frame.height * count)) ** 0.5
+            )
             memory_scaled |= budget_ratio < ratio
             ratio = min(ratio, budget_ratio)
-            frames.append(frame.resize((max(1, int(frame.width * ratio)), max(1, int(frame.height * ratio))), _resample()).convert("RGBA"))
+            frames.append(
+                frame.resize(
+                    (max(1, int(frame.width * ratio)), max(1, int(frame.height * ratio))),
+                    _resample(),
+                ).convert("RGBA")
+            )
         # Round cumulative timestamps, not each duration: 12 FPS needs 80/90ms
         # GIF delays, otherwise an error accumulates on every frame.
         unit = 10 if output_format.upper() == "GIF" else 1
-        stamps = [round(index * max(span * 1000, count * 20) / count / unit) * unit for index in range(count + 1)]
+        stamps = [
+            round(index * max(span * 1000, count * 20) / count / unit) * unit
+            for index in range(count + 1)
+        ]
         output, reduced = encode_animation(
             frames,
             [stamps[index + 1] - stamps[index] for index in range(count)],
             options,
             output_format,
         )
-        return output, conversion_note(output, reduced=reduced or memory_scaled, options=options, details="Pillow 编码")
+        return output, conversion_note(
+            output, reduced=reduced or memory_scaled, options=options, details="Pillow 编码"
+        )
     except MediaOperationError:
         raise
     except Exception as exc:

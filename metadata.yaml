@@ -1,7 +1,7 @@
 name: astrbot_plugin_gif_toolbox
 display_name: 爱丽丝的GIF工具箱
 desc: 在聊天里给图片配字、给动图调速、把视频做成 GIF。也能在网页工作台预览、逐帧编辑和下载成品。
-version: v3.5.0
+version: v3.5.1
 author: Whereis-Alice (fork of shskjw)
 repo: https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox
 upstream_repo: https://github.com/shskjw/astrbot_plugin_gifcaijian

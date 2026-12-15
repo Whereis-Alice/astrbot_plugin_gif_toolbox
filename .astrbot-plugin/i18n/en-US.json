@@ -200,7 +200,7 @@
       },
       "timeout_seconds": {
         "description": "Processing timeout (s)",
-        "hint": "How long to wait for a regular task. FFmpeg also has its own time limit."
+        "hint": "Default 60 s, range 10–600 s. Includes queueing and processing. Try 120 for complex media. Failed jobs may also take longer to return. FFmpeg has a separate per-process limit."
       },
       "images": {
         "description": "Images and animations",

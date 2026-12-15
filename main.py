@@ -81,7 +81,7 @@ from .sources import MediaSourceResolver
 from .webapi import ToolboxService, ToolboxWebApi, probe_media
 
 PLUGIN_ID = "astrbot_plugin_gif_toolbox"
-PLUGIN_VERSION = "v3.5.0"
+PLUGIN_VERSION = "v3.5.1"
 PLUGIN_DISPLAY_NAME = "爱丽丝的 GIF 工具箱"
 REPO_URL = "https://github.com/Whereis-Alice/astrbot_plugin_gif_toolbox"
 
@@ -411,7 +411,8 @@ class GifToolboxPlugin(Star):
                 result = await asyncio.wait_for(worker(), timeout=settings.timeout_seconds)
             except asyncio.TimeoutError:
                 yield event.plain_result(
-                    f"⌛ 超过 {settings.timeout_seconds} 秒还没算完，试试更小的图或更少的帧"
+                    f"⌛ 超过 {settings.timeout_seconds} 秒还没完成。"
+                    "可在插件配置「性能与缓存 → 处理超时（秒）」中调高，或稍后重试"
                 )
             except MediaOperationError as exc:
                 yield event.plain_result(f"⚠️ {exc}")
@@ -579,6 +580,7 @@ class GifToolboxPlugin(Star):
             factor,
             settings.media_options(),
             allow_frame_drop=settings.speed_allow_frame_drop,
+            label="调速",
         )
         return self._image_result(event, note, result)
 
